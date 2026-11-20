@@ -204,6 +204,9 @@ export const CANONICAL_PRICING: Record<string, ModelPricing> = {
   'openai:gpt-5.6-sol':                   { input:  5.00, output: 30.00 },
   'openai:gpt-5.6-terra':                 { input:  2.50, output: 15.00 },
   'openai:gpt-5.6-luna':                  { input:  0.20, output:  1.20 },
+  // gpt-6-luna: rate from the CFO (pricing trackers, 2026-11-20; OpenAI page unverified).
+  // Batch 0.05/0.25 is not modeled here.
+  'openai:gpt-6-luna':                    { input:  0.10, output:  0.50, cache_read: 0.01 },
   // gpt-6.1-sol: list rate from platform.openai.com/docs/models/gpt-6.1-sol
   // (checked 2026-10-06; short-context standard tier). Priced so the fence
   // repair default (#6188) meters exactly; it is NOT a tier default yet
