@@ -21,6 +21,8 @@ import {
   inspectLock,
   listStaleLocks,
   deleteLockRow,
+  liveSyncStatus,
+  syncLockId,
 } from '../src/core/db-lock.ts';
 
 let engine: PGLiteEngine;
@@ -130,7 +132,7 @@ describe('deleteLockRow', () => {
   test('deletes the row + RETURNING returns it when (id, pid) matches', async () => {
     const handle = await tryAcquireDbLock(engine, 'gbrain-sync:to-delete');
     expect(handle).not.toBeNull();
-    const result = await deleteLockRow(engine, 'gbrain-sync:to-delete', process.pid);
+    const result = await deleteLockRow(engine, 'gbrain-sync:to-delete', process.pid, handle!.acquisitionToken);
     expect(result.deleted).toBe(true);
     // Row should be gone.
     const snap = await inspectLock(engine, 'gbrain-sync:to-delete');
@@ -150,7 +152,7 @@ describe('deleteLockRow', () => {
       `DELETE FROM gbrain_cycle_locks WHERE id = $1`,
       ['gbrain-sync:race-target'],
     );
-    const result = await deleteLockRow(engine, 'gbrain-sync:race-target', 11111);
+    const result = await deleteLockRow(engine, 'gbrain-sync:race-target', 11111, '00000000-0000-4000-8000-000000000001');
     expect(result.deleted).toBe(false);
   });
 
@@ -160,7 +162,7 @@ describe('deleteLockRow', () => {
        VALUES ($1, $2, $3, NOW(), NOW() + INTERVAL '30 minutes')`,
       ['gbrain-sync:wrong-pid', 11111, 'h1'],
     );
-    const result = await deleteLockRow(engine, 'gbrain-sync:wrong-pid', 22222);
+    const result = await deleteLockRow(engine, 'gbrain-sync:wrong-pid', 22222, (await inspectLock(engine, 'gbrain-sync:wrong-pid'))!.acquisition_token);
     expect(result.deleted).toBe(false);
     // Row should still exist.
     const snap = await inspectLock(engine, 'gbrain-sync:wrong-pid');
@@ -175,11 +177,47 @@ describe('deleteLockRow', () => {
     // DELETE...RETURNING into a SELECT-check + DELETE later.
     const handle = await tryAcquireDbLock(engine, 'gbrain-sync:atomic-test');
     expect(handle).not.toBeNull();
-    const r = await deleteLockRow(engine, 'gbrain-sync:atomic-test', process.pid);
+    const r = await deleteLockRow(engine, 'gbrain-sync:atomic-test', process.pid, handle!.acquisitionToken);
     expect(r.deleted).toBe(true);
     // Calling again is a no-op (idempotent).
-    const r2 = await deleteLockRow(engine, 'gbrain-sync:atomic-test', process.pid);
+    const r2 = await deleteLockRow(engine, 'gbrain-sync:atomic-test', process.pid, handle!.acquisitionToken);
     expect(r2.deleted).toBe(false);
+    await handle!.release();
+  });
+});
+
+describe('liveSyncStatus (#1950)', () => {
+  test('returns null when the source holds no lock (idle)', async () => {
+    const live = await liveSyncStatus(engine, 'never-synced');
+    expect(live).toBeNull();
+  });
+
+  test('returns the holder when a live (non-expired) sync lock is held', async () => {
+    const handle = await tryAcquireDbLock(engine, syncLockId('busy-source'));
+    expect(handle).not.toBeNull();
+    const live = await liveSyncStatus(engine, 'busy-source');
+    expect(live).not.toBeNull();
+    expect(live!.holder_pid).toBe(process.pid);
+    expect(typeof live!.holder_host).toBe('string');
+    expect(live!.holder_host.length).toBeGreaterThan(0);
+    await handle!.release();
+  });
+
+  test('returns null for a stale (TTL-expired) lock — structurally available, not running', async () => {
+    await (engine as any).db.query(
+      `INSERT INTO gbrain_cycle_locks (id, holder_pid, holder_host, acquired_at, ttl_expires_at)
+       VALUES ($1, $2, $3, NOW() - INTERVAL '2 hours', NOW() - INTERVAL '1 hour')`,
+      [syncLockId('wedged-dead'), 31337, 'old-host'],
+    );
+    const live = await liveSyncStatus(engine, 'wedged-dead');
+    expect(live).toBeNull();
+  });
+
+  test('is scoped per source — one source live does not mark another running', async () => {
+    const handle = await tryAcquireDbLock(engine, syncLockId('source-a'));
+    expect(handle).not.toBeNull();
+    expect(await liveSyncStatus(engine, 'source-a')).not.toBeNull();
+    expect(await liveSyncStatus(engine, 'source-b')).toBeNull();
     await handle!.release();
   });
 });
