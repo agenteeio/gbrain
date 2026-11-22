@@ -191,7 +191,7 @@ export async function storeDreamRequest(
                 );
                 if (prior.length) knownFactIds.set(sourceSession, Number(prior[0]!.id));
               }
-              const firstFreshFact = action.facts.find(fact => !knownFactIds.has(dreamFactSession(action.slug, fact.id)));
+              const firstFreshFact = facts.find(fact => !knownFactIds.has(dreamFactSession(action.slug, fact.id)));
               const metadataChanged = Boolean(old && fm.type !== old.type);
               // Facts are rows now. References and required metadata changes
               // update existing pages; facts create a page when none exists.

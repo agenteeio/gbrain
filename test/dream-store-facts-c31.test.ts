@@ -255,7 +255,7 @@ test('a new page import records the first fresh fact source URI', async () => {
   expect(rows[0]?.source_uri).toBe('archive/sessions/s1');
 });
 
-test('a referenced existing page records the first fresh fact URI in request order', async () => {
+test('a referenced existing page records the first fresh fact URI in sorted order', async () => {
   const slug = 'companies/dream-c31-source-uri-existing';
   await seedPage(slug, 'Dream C31 Existing Source URI', 'Current summary.');
   const reference = await seedPage('companies/dream-c31-reference', 'Dream C31 Reference', 'Referenced page.');
@@ -281,5 +281,22 @@ test('a referenced existing page records the first fresh fact URI in request ord
 
   expect(result.failures).toEqual([]);
   expect(result.facts_inserted).toBe(2);
-  expect(rows[0]?.source_uri).toBe('archive/sessions/later');
+  expect(rows[0]?.source_uri).toBe('archive/sessions/fresh');
+});
+
+test('a new page records the source URI of the first fact in sorted order', async () => {
+  const slug = 'companies/dream-c31-source-uri-reverse';
+  const request = requestFor(slug, [
+    { id: 'later', date: '2026-11-23', summary: 'Acme Example opened another office', source: 'archive/sessions/later', quote: 'Another office.' },
+    { id: 'earlier', date: '2026-11-22', summary: 'Acme Example opened an office', source: 'archive/sessions/earlier', quote: 'An office.' },
+  ]);
+
+  const result = await (await storeWriter())(engine, request);
+  const rows = await engine.executeRaw<{ source_uri: string | null }>(
+    'SELECT source_uri FROM pages WHERE source_id=$1 AND slug=$2', ['default', slug],
+  );
+
+  expect(result.failures).toEqual([]);
+  expect(result.facts_inserted).toBe(2);
+  expect(rows[0]?.source_uri).toBe('archive/sessions/earlier');
 });
