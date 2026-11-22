@@ -76,6 +76,11 @@ const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const safeError = (e: any) => ['write_not_imported', 'readback_mismatch', 'timeline_readback_missing', 'fact_readback_missing', 'link_endpoint_missing', 'link_readback_missing'].includes(e?.message) ? e.message : (e?.name || 'store_error');
 const sensitive = (s: string) => /\bjhc\b|jhc-makler|jhc-service|\bCASE-\d{4}-\d{4}\b|\bD-N-[A-Z0-9-]+\b|\bMED-DE-[A-Z0-9-]+\b|\bpatient\w*\b|\bdiagnos\w*\b|medical record|gesundheitsdaten|krankengeschichte|\bversicherungsnehmer\w*\b|\bversicherte[rsn]?\b|\b(?:brustkrebs|krebserkrank\w*|behandlung\w*|erkrankung\w*|krankheit\w*|arztbericht\w*|befund\w*|therapie\w*|schadenfall\w*|schadensfall\w*|schadennummer\w*|schadensnummer\w*)\b/i.test(s);
 
+export function isDreamPagePrivacySensitive(action: unknown, existingPage: unknown | null): boolean {
+  return sensitive(JSON.stringify(action) ?? '')
+    || (existingPage !== null && sensitive(JSON.stringify(existingPage) ?? ''));
+}
+
 function emptyResult(databaseName: string): DreamStoreResult {
   return {
     database: databaseName,
@@ -168,7 +173,7 @@ export async function storeDreamRequest(
               const tx = Object.create(transactionEngine) as BrainEngine;
               tx.transaction = async fn => fn(tx);
               const old = await tx.getPage(action.slug, { sourceId: 'default' });
-              if (sensitive(JSON.stringify(action)) || (old && sensitive(JSON.stringify(old)))) {
+              if (isDreamPagePrivacySensitive(action, old)) {
                 return { privacy: true, timelineAdded: 0, timelineVerified: 0, factsInserted: 0, factsVerified: 0 };
               }
               if (action.must_be_new && old) throw new Error('expected_new_page_exists');

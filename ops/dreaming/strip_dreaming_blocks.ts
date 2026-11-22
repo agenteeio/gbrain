@@ -6,7 +6,7 @@ import type { BrainEngine } from '../../src/core/engine.ts';
 import { toEngineConfig } from '../../src/core/config.ts';
 import { importFromContent } from '../../src/core/import-file.ts';
 import { serializeMarkdown } from '../../src/core/markdown.ts';
-import { storeDreamRequest } from './gbrain-dream-store.ts';
+import { isDreamPagePrivacySensitive, storeDreamRequest } from './gbrain-dream-store.ts';
 
 type Phase = 'migrate' | 'strip' | 'all';
 
@@ -50,6 +50,18 @@ interface StripPlan {
   markerIds: string[];
 }
 
+interface BackupFileSystem {
+  mkdirSync(path: string, options: { recursive: true; mode: number }): void;
+  writeFileSync(path: string, data: string, options: { encoding: 'utf8'; flag: 'wx'; mode: number }): void;
+  readFileSync(path: string): Uint8Array;
+}
+
+interface StripDependencies {
+  backupFileSystem?: BackupFileSystem;
+  /** Test seam for a competing write after replacement and before the locked read-back. */
+  afterPageTextWrite?: (engine: BrainEngine, slug: string) => Promise<void>;
+}
+
 export interface StripDreamingResult {
   mode: 'dry-run' | 'apply';
   phase: Phase;
@@ -80,6 +92,22 @@ class ReadbackMismatch extends Error {}
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
+
+function sha256Bytes(value: Uint8Array): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+const defaultBackupFileSystem: BackupFileSystem = {
+  mkdirSync(path, options) {
+    mkdirSync(path, options);
+  },
+  writeFileSync(path, data, options) {
+    writeFileSync(path, data, options);
+  },
+  readFileSync(path) {
+    return readFileSync(path);
+  },
+};
 
 function lineParts(text: string): LinePart[] {
   const parts: LinePart[] = [];
@@ -174,19 +202,10 @@ function cutBlankLinesAtDeletions(lines: LinePart[], removed: Set<number>): stri
   }
 
   const output = kept.filter((_, index) => !collapsed.has(index));
-  const trailingCut = cuts.includes(kept.length);
-  if (trailingCut) {
-    while (output.at(-1)?.line.text === '') output.pop();
-    const last = output.at(-1);
-    if (last) output[output.length - 1] = { ...last, line: { ...last.line, eol: '' } };
-  }
   const result = output.map(entry => `${entry.line.text}${entry.line.eol}`).join('');
   const expectedNonblankLines = lines
     .filter((line, index) => !removed.has(index) && line.text !== '')
     .map(line => `${line.text}${line.eol}`);
-  if (trailingCut && expectedNonblankLines.length > 0) {
-    expectedNonblankLines[expectedNonblankLines.length - 1] = expectedNonblankLines.at(-1)!.replace(/(?:\r\n|\r|\n)$/, '');
-  }
   const actualNonblankLines = lineParts(result)
     .filter(line => line.text !== '')
     .map(line => `${line.text}${line.eol}`);
@@ -280,17 +299,28 @@ function safeSlugPart(slug: string): string {
   return safe;
 }
 
-function writeBackup(backupDir: string, slug: string, text: string): string {
-  mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+function writeBackup(
+  backupDir: string,
+  slug: string,
+  text: string,
+  fileSystem: BackupFileSystem = defaultBackupFileSystem,
+): string {
+  fileSystem.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
   const base = join(backupDir, `${safeSlugPart(slug)}.md`);
   for (let suffix = 0; suffix < 10000; suffix++) {
     const candidate = suffix === 0 ? base : join(backupDir, `${safeSlugPart(slug)}-${suffix}.md`);
     try {
-      writeFileSync(candidate, text, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-      return candidate;
+      fileSystem.writeFileSync(candidate, text, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw error;
     }
+    const expectedBytes = Buffer.from(text, 'utf8');
+    const backupBytes = Buffer.from(fileSystem.readFileSync(candidate));
+    if (!backupBytes.equals(expectedBytes) || sha256Bytes(backupBytes) !== sha256Bytes(expectedBytes)) {
+      throw new Error('backup_readback_mismatch');
+    }
+    return candidate;
   }
   throw new Error('backup_name_exhausted');
 }
@@ -310,6 +340,7 @@ async function writePageText(engine: BrainEngine, page: { slug: string; frontmat
     sourceId: SOURCE_ID,
     noEmbed: true,
     remote: false,
+    compiledTruthOverride: truth,
   });
   if (!['imported', 'skipped'].includes(written.status) || written.quarantined) throw new Error('write_not_imported');
 }
@@ -359,7 +390,14 @@ function recordPrivacySkip(result: StripDreamingResult, page: WorkPage): void {
   }
 }
 
-async function stripOnePage(engine: BrainEngine, page: WorkPage, backupDir: string): Promise<{ removed: number } | null> {
+async function stripOnePage(
+  engine: BrainEngine,
+  page: WorkPage,
+  backupDir: string,
+  runId: string,
+  fileSystem: BackupFileSystem,
+  afterPageTextWrite?: StripDependencies['afterPageTextWrite'],
+): Promise<{ removed: number } | { privacySkipped: true }> {
   for (let attempt = 0; attempt < 4; attempt++) {
     const current = await loadPageRow(engine, page.row.slug);
     if (!current) throw new PageMissing();
@@ -387,27 +425,39 @@ async function stripOnePage(engine: BrainEngine, page: WorkPage, backupDir: stri
         if (sha256(oldTruth) !== plannedHash) throw new PageHashChanged();
 
         const lockedParsed = parsePage(oldTruth);
+        const lockedRow: PageRow = {
+          slug: oldPage.slug,
+          title: oldPage.title || oldPage.slug,
+          type: oldPage.type || 'entity',
+          compiled_truth: oldTruth,
+        };
+        const lockedAction = makeRequest(lockedRow, lockedParsed.parsed.facts, runId).pages[0]!;
+        if (isDreamPagePrivacySensitive(lockedAction, oldPage)) return { privacySkipped: true as const };
+
         const lockedRows = await existingFactSessions(transactionEngine, current.slug, lockedParsed.parsed.facts);
         if (!allFactsHaveRows(current.slug, lockedParsed.parsed.facts, lockedRows)) throw new FactRowsMissing();
 
         const lockedPlan = makeStripPlan(oldTruth);
-        const backupPath = writeBackup(backupDir, current.slug, oldTruth);
+        writeBackup(backupDir, current.slug, oldTruth, fileSystem);
         const tx = Object.create(transactionEngine) as BrainEngine;
         tx.transaction = async fn => fn(tx);
         await writePageText(tx, oldPage, lockedPlan.text);
-        return { backupPath, oldTruth, plan: lockedPlan };
+        await afterPageTextWrite?.(tx, current.slug);
+        const readback = await tx.getPage(current.slug, { sourceId: SOURCE_ID });
+        const idsToVerify = lockedPlan.markerIds;
+        const rowSessions = await existingFactSessionsForIds(tx, current.slug, idsToVerify);
+        const rowsPresent = idsToVerify.every(id => rowSessions.has(factSession(current.slug, id)));
+        if (
+          !readback
+          || readback.compiled_truth !== lockedPlan.text
+          || readback.compiled_truth.includes(MARKER_PREFIX)
+          || !rowsPresent
+        ) throw new ReadbackMismatch();
+        return { plan: lockedPlan };
       });
 
+      if ('privacySkipped' in committed) return committed;
       const finalPlan = committed.plan;
-
-      const readback = await engine.getPage(current.slug, { sourceId: SOURCE_ID });
-      const idsToVerify = [...new Set([...page.facts.map(fact => fact.id), ...finalPlan.markerIds])];
-      const rowSessions = await existingFactSessionsForIds(engine, current.slug, idsToVerify);
-      const rowsPresent = idsToVerify.every(id => rowSessions.has(factSession(current.slug, id)));
-      if (!readback || readback.compiled_truth !== finalPlan.text || readback.compiled_truth.includes(MARKER_PREFIX) || !rowsPresent) {
-        await restoreFromBackup(engine, current.slug, committed.backupPath);
-        throw new ReadbackMismatch();
-      }
       return { removed: finalPlan.markerLinesRemoved };
     } catch (error) {
       if (error instanceof PageHashChanged && attempt < 3) continue;
@@ -418,39 +468,78 @@ async function stripOnePage(engine: BrainEngine, page: WorkPage, backupDir: stri
   throw new PageHashChanged();
 }
 
-async function restoreFromBackup(engine: BrainEngine, slug: string, backupPath: string): Promise<void> {
-  const text = readFileSync(backupPath, 'utf8');
-  const current = await engine.getPage(slug, { sourceId: SOURCE_ID });
-  if (!current) throw new PageMissing();
-  await writePageText(engine, current, text);
-  const restored = await engine.getPage(slug, { sourceId: SOURCE_ID });
-  if (!restored || restored.compiled_truth !== text) throw new ReadbackMismatch();
-}
-
-export async function runStripDreamingBlocks(engine: BrainEngine, options: Options): Promise<StripDreamingResult> {
+export async function runStripDreamingBlocks(
+  engine: BrainEngine,
+  options: Options,
+  dependencies: StripDependencies = {},
+): Promise<StripDreamingResult> {
   const result = resultFor(options);
   const backupDir = resolve(options.backupDir ?? 'strip-backup');
+  const fileSystem = dependencies.backupFileSystem ?? defaultBackupFileSystem;
   const allRows = await selectPageRows(engine, options.slug);
   const candidates = allRows.filter(row => hasDreamingHeading(row.compiled_truth ?? ''));
-  const selected = options.limit === undefined ? candidates : candidates.slice(0, options.limit);
-  result.pages_checked = selected.length;
   const runId = `strip-migrate-${Date.now()}`;
 
   const work: WorkPage[] = [];
-  for (const row of selected) {
+  let selectedCount = 0;
+  for (const row of candidates) {
+    if (options.limit !== undefined && selectedCount >= options.limit) break;
+    result.pages_checked++;
     try {
-      const { parsed } = parsePage(row.compiled_truth ?? '');
-      const preexistingRows = await existingFactSessions(engine, row.slug, parsed.facts);
-      const alreadyCount = parsed.facts.filter(fact => preexistingRows.has(factSession(row.slug, fact.id))).length;
-      result.facts_already_rows += alreadyCount;
-      work.push({
-        row,
-        facts: parsed.facts,
-        preexistingRows,
+      const existingPage = await engine.getPage(row.slug, { sourceId: SOURCE_ID });
+      if (!existingPage) {
+        selectedCount++;
+        recordFailure(result, null, row.slug);
+        continue;
+      }
+      const truth = existingPage.compiled_truth ?? row.compiled_truth ?? '';
+      if (!hasDreamingHeading(truth)) continue;
+      const currentRow: PageRow = {
+        slug: row.slug,
+        title: existingPage.title || row.title || row.slug,
+        type: existingPage.type || row.type || 'entity',
+        compiled_truth: truth,
+      };
+      let parsed: ReturnType<typeof parsePage>;
+      try {
+        parsed = parsePage(truth);
+      } catch {
+        const page: WorkPage = {
+          row: currentRow,
+          facts: [],
+          preexistingRows: new Set(),
+          privacySkipped: false,
+          failed: false,
+        };
+        const action = makeRequest(currentRow, [], runId).pages[0]!;
+        if (isDreamPagePrivacySensitive(action, existingPage)) {
+          recordPrivacySkip(result, page);
+          continue;
+        }
+        selectedCount++;
+        recordFailure(result, page);
+        continue;
+      }
+      const page: WorkPage = {
+        row: currentRow,
+        facts: parsed.parsed.facts,
+        preexistingRows: new Set(),
         privacySkipped: false,
         failed: false,
-      });
+      };
+      const action = makeRequest(currentRow, page.facts, runId).pages[0]!;
+      if (isDreamPagePrivacySensitive(action, existingPage)) {
+        recordPrivacySkip(result, page);
+        continue;
+      }
+      selectedCount++;
+      const preexistingRows = await existingFactSessions(engine, row.slug, page.facts);
+      page.preexistingRows = preexistingRows;
+      const alreadyCount = page.facts.filter(fact => preexistingRows.has(factSession(row.slug, fact.id))).length;
+      result.facts_already_rows += alreadyCount;
+      work.push(page);
     } catch {
+      selectedCount++;
       recordFailure(result, null, row.slug);
     }
   }
@@ -519,11 +608,13 @@ export async function runStripDreamingBlocks(engine: BrainEngine, options: Optio
         result.marker_lines_removed += plan.markerLinesRemoved;
         continue;
       }
-      const stripped = await stripOnePage(engine, page, backupDir);
-      if (stripped) {
-        result.pages_stripped++;
-        result.marker_lines_removed += stripped.removed;
+      const stripped = await stripOnePage(engine, page, backupDir, runId, fileSystem, dependencies.afterPageTextWrite);
+      if ('privacySkipped' in stripped) {
+        recordPrivacySkip(result, page);
+        continue;
       }
+      result.pages_stripped++;
+      result.marker_lines_removed += stripped.removed;
     } catch {
       recordFailure(result, page);
     }

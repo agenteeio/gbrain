@@ -1,14 +1,15 @@
 /**
  * Contract: migrate every legacy dream marker into its deterministic fact row before removing it from compiled truth.
  * Regression: prose lookalikes, Related entities markers, privacy skips, missing rows, races, and failed read-backs must not lose or corrupt page text.
- * Existing coverage: dream-store tests exercise fact insertion, but not the strip tool's parser, backup, lock, or restore behavior.
+ * Existing coverage: dream-store tests exercise fact insertion, but not the strip tool's parser, backup, lock, or rollback behavior.
  * Production seam: the runner accepts a BrainEngine so the suite uses one in-memory PGLite engine and no live configuration.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PGLiteEngine } from '../src/core/pglite-engine.ts';
+import type { BrainEngine } from '../src/core/engine.ts';
 import { importFromContent } from '../src/core/import-file.ts';
 
 type RunOptions = {
@@ -34,8 +35,31 @@ type StripResult = {
   failure_slugs: string[];
 };
 
-type Runner = (engine: PGLiteEngine, options: RunOptions) => Promise<StripResult>;
 type DreamFact = { id: string; date: string; summary: string; source: string; quote: string };
+type BackupFileSystemAdapter = {
+  mkdirSync(path: string, options: { recursive: true; mode: number }): void;
+  writeFileSync(path: string, data: string, options: { encoding: 'utf8'; flag: 'wx'; mode: number }): void;
+  readFileSync(path: string): Uint8Array;
+};
+type StripDependencies = {
+  backupFileSystem?: BackupFileSystemAdapter;
+  afterPageTextWrite?: (engine: BrainEngine, slug: string) => Promise<void>;
+};
+type Runner = (engine: PGLiteEngine, options: RunOptions, dependencies?: StripDependencies) => Promise<StripResult>;
+type StoreDreamRequest = (
+  engine: PGLiteEngine,
+  request: {
+    run_id: string;
+    pages: Array<{
+      slug: string;
+      title: string;
+      type: string;
+      facts: DreamFact[];
+      references: Array<{ slug: string; title: string; context: string }>;
+    }>;
+    links: unknown[];
+  },
+) => Promise<{ updated: string[]; readbacks: unknown[]; failures: unknown[] }>;
 
 const toolPath = resolve(import.meta.dir, '../ops/dreaming/strip_dreaming_blocks.ts');
 const writerPath = resolve(import.meta.dir, '../ops/dreaming/gbrain-dream-store.ts');
@@ -43,6 +67,7 @@ const coreModules = ['engine-factory', 'engine', 'config', 'import-file', 'markd
 
 let engine: PGLiteEngine;
 let runner: Runner | undefined;
+let storeDreamRequest: StoreDreamRequest | undefined;
 let testRoot: string;
 
 function rewriteCoreImports(source: string, loaderDirectory: string): string {
@@ -71,6 +96,9 @@ beforeAll(async () => {
   try {
     writeFileSync(writerLoaderPath, rewriteCoreImports(readFileSync(writerPath, 'utf8'), loaderDirectory), 'utf8');
     writeFileSync(loaderPath, rewriteCoreImports(readFileSync(toolPath, 'utf8'), loaderDirectory), 'utf8');
+    const loadedWriter = await import(pathToFileURL(writerLoaderPath).href) as unknown as { storeDreamRequest?: unknown };
+    if (typeof loadedWriter.storeDreamRequest !== 'function') throw new Error('missing dream store writer export');
+    storeDreamRequest = loadedWriter.storeDreamRequest as StoreDreamRequest;
     const loaded = await import(pathToFileURL(loaderPath).href) as unknown as { runStripDreamingBlocks?: unknown };
     if (typeof loaded.runStripDreamingBlocks !== 'function') throw new Error('missing strip runner export');
     runner = loaded.runStripDreamingBlocks as Runner;
@@ -105,7 +133,20 @@ async function seedPage(slug: string, body: string) {
   return page!;
 }
 
-function run(options: Partial<RunOptions> = {}): Promise<StripResult> {
+async function seedPageTruth(slug: string, compiledTruth: string) {
+  const imported = await importFromContent(
+    engine,
+    slug,
+    '---\ntype: company\ntitle: P\n---\n\n' + compiledTruth,
+    { sourceId: 'default', noEmbed: true, remote: false },
+  );
+  expect(imported.status).toBe('imported');
+  const page = await engine.getPage(slug, { sourceId: 'default' });
+  expect(page).not.toBeNull();
+  return page!;
+}
+
+function run(options: Partial<RunOptions> = {}, dependencies?: StripDependencies): Promise<StripResult> {
   if (!runner) throw new Error('strip runner not loaded');
   return runner(engine, {
     apply: options.apply ?? false,
@@ -113,7 +154,7 @@ function run(options: Partial<RunOptions> = {}): Promise<StripResult> {
     ...(options.slug !== undefined ? { slug: options.slug } : {}),
     ...(options.limit !== undefined ? { limit: options.limit } : {}),
     ...(options.backupDir !== undefined ? { backupDir: options.backupDir } : {}),
-  });
+  }, dependencies);
 }
 
 async function factRows(slug: string, id: string) {
@@ -256,6 +297,106 @@ test('strip phase refuses a marker whose fact row is missing', async () => {
   expect(page?.compiled_truth).toBe(seeded.compiled_truth);
 });
 
+test('skips sensitive pages before strip-only and dry-run work is counted', async () => {
+  const slug = 'companies/strip-private-phases';
+  const value = fact('private-phase', 'Patient diagnosis was discussed', 'The medical record contains a diagnosis.');
+  const seeded = await seedPage(
+    slug,
+    '## Dreaming facts\nDated source observations; older entries do not supersede later facts.\n\n' + marker(value),
+  );
+
+  const stripOnly = await run({ slug, apply: true, phase: 'strip', backupDir: join(testRoot, 'private-strip-backup') });
+  const afterStripOnly = await engine.getPage(slug, { sourceId: 'default' });
+  expect(stripOnly.pages_skipped_privacy).toBe(1);
+  expect(stripOnly.privacy_skipped_slugs).toEqual([slug]);
+  expect(stripOnly.facts_inserted).toBe(0);
+  expect(stripOnly.pages_migrated).toBe(0);
+  expect(stripOnly.pages_stripped).toBe(0);
+  expect(stripOnly.marker_lines_removed).toBe(0);
+  expect(stripOnly.failures).toBe(0);
+  expect(afterStripOnly?.compiled_truth).toBe(seeded.compiled_truth);
+  expect(await factRows(slug, value.id)).toHaveLength(0);
+
+  const dryRun = await run({ slug, phase: 'all', backupDir: join(testRoot, 'private-dry-run-backup') });
+  const afterDryRun = await engine.getPage(slug, { sourceId: 'default' });
+  expect(dryRun.pages_skipped_privacy).toBe(1);
+  expect(dryRun.privacy_skipped_slugs).toEqual([slug]);
+  expect(dryRun.facts_inserted).toBe(0);
+  expect(dryRun.pages_migrated).toBe(0);
+  expect(dryRun.pages_stripped).toBe(0);
+  expect(dryRun.marker_lines_removed).toBe(0);
+  expect(dryRun.failures).toBe(0);
+  expect(afterDryRun?.compiled_truth).toBe(seeded.compiled_truth);
+  expect(await factRows(slug, value.id)).toHaveLength(0);
+  expect(backupFiles(join(testRoot, 'private-dry-run-backup'))).toEqual([]);
+});
+
+test('preserves the final retained line ending when the dreaming section is at EOF', async () => {
+  const slug = 'companies/strip-eof-line-ending';
+  const exactMarker = '- **2026-11-21** — Safe fact [Source: archive/a, 2026-11-21; evidence: “Evidence”] <!-- dream:a -->';
+  await seedPageTruth(slug, '# P\nKEEP\n## Dreaming facts\n' + exactMarker + '\n');
+
+  const result = await run({ slug, apply: true, phase: 'all', backupDir: join(testRoot, 'eof-backup') });
+  const page = await engine.getPage(slug, { sourceId: 'default' });
+
+  expect(result.failures).toBe(0);
+  expect(result.pages_stripped).toBe(1);
+  expect(result.marker_lines_removed).toBe(1);
+  expect(page?.compiled_truth).toBe('# P\nKEEP\n');
+});
+
+test('rejects a truncated backup before writing page text', async () => {
+  const slug = 'companies/strip-truncated-backup';
+  const value = fact('truncated-backup');
+  const seeded = await seedPage(slug, '## Dreaming facts\n' + marker(value));
+  const migration = await run({ slug, apply: true, phase: 'migrate' });
+  expect(migration.failures).toBe(0);
+  expect(await factRows(slug, value.id)).toHaveLength(1);
+
+  let backupWrites = 0;
+  let backupReads = 0;
+  let pageWrites = 0;
+  let retainedBytes = Buffer.from('TRUNCATED');
+  const backupFileSystem: BackupFileSystemAdapter = {
+    mkdirSync() {},
+    writeFileSync() {
+      backupWrites++;
+      retainedBytes = Buffer.from('TRUNCATED');
+    },
+    readFileSync() {
+      backupReads++;
+      return retainedBytes;
+    },
+  };
+
+  const originalTransaction = engine.transaction;
+  const boundTransaction = engine.transaction.bind(engine);
+  (engine as unknown as { transaction: typeof engine.transaction }).transaction = async callback => boundTransaction(async transactionEngine => {
+    const originalPutPage = transactionEngine.putPage.bind(transactionEngine);
+    (transactionEngine as unknown as { putPage: typeof transactionEngine.putPage }).putPage = async (...args) => {
+      pageWrites++;
+      return originalPutPage(...args);
+    };
+    return callback(transactionEngine);
+  });
+  try {
+    const result = await run(
+      { slug, apply: true, phase: 'strip', backupDir: join(testRoot, 'truncated-backup') },
+      { backupFileSystem },
+    );
+    const page = await engine.getPage(slug, { sourceId: 'default' });
+    expect(result.failures).toBe(1);
+    expect(result.failure_slugs).toEqual([slug]);
+    expect(result.pages_stripped).toBe(0);
+    expect(backupWrites).toBe(1);
+    expect(backupReads).toBe(1);
+    expect(pageWrites).toBe(0);
+    expect(page?.compiled_truth).toBe(seeded.compiled_truth);
+  } finally {
+    (engine as unknown as { transaction: typeof engine.transaction }).transaction = originalTransaction;
+  }
+});
+
 test('replans after a concurrent page change instead of overwriting the new text', async () => {
   const slug = 'companies/strip-concurrent-change';
   const value = fact('concurrent-change');
@@ -292,7 +433,71 @@ test('replans after a concurrent page change instead of overwriting the new text
   }
 });
 
-test('restores the full backup text when the post-write read-back mismatches', async () => {
+test('rolls back the strip when a writer changes the page before the in-transaction read-back', async () => {
+  const slug = 'companies/strip-concurrent-reference';
+  const value = fact('concurrent-reference');
+  const seeded = await seedPage(slug, '## Dreaming facts\n' + marker(value));
+  const migration = await run({ slug, apply: true, phase: 'migrate' });
+  expect(migration.failures).toBe(0);
+  expect(await factRows(slug, value.id)).toHaveLength(1);
+  const pageBeforeStrip = await engine.getPage(slug, { sourceId: 'default' });
+  expect(pageBeforeStrip).not.toBeNull();
+  const writer = storeDreamRequest;
+  if (!writer) throw new Error('dream store writer not loaded');
+
+  const originalTransaction = engine.transaction;
+  const boundTransaction = engine.transaction.bind(engine);
+  let stripTransactions = 0;
+  let concurrentWriteDone = false;
+  (engine as unknown as { transaction: typeof engine.transaction }).transaction = async callback => {
+    stripTransactions++;
+    return boundTransaction(callback);
+  };
+  try {
+    const result = await run(
+      { slug, apply: true, phase: 'strip', backupDir: join(testRoot, 'concurrent-reference-backup') },
+      {
+        afterPageTextWrite: async transactionEngine => {
+          concurrentWriteDone = true;
+          const writerEngine = Object.create(transactionEngine) as PGLiteEngine;
+          writerEngine.transaction = async callback => callback(writerEngine);
+          const writerResult = await writer(writerEngine, {
+            run_id: 'strip-concurrent-reference',
+            pages: [{
+              slug,
+              title: pageBeforeStrip!.title,
+              type: pageBeforeStrip!.type,
+              facts: [],
+              references: [{ slug: 'companies/neighbor', title: 'Neighbor', context: 'Added concurrently' }],
+            }],
+            links: [],
+          });
+          expect(writerResult.updated).toContain(slug);
+          expect(writerResult.readbacks).toHaveLength(1);
+          expect(writerResult.failures).toHaveLength(0);
+          const concurrentPage = await transactionEngine.getPage(slug, { sourceId: 'default' });
+          expect(concurrentPage?.compiled_truth).toContain('<!-- dream-ref:companies/neighbor -->');
+        },
+      },
+    );
+    const page = await engine.getPage(slug, { sourceId: 'default' });
+    expect(concurrentWriteDone).toBe(true);
+    expect(stripTransactions).toBe(1);
+    expect(result.failures).toBe(1);
+    expect(result.failure_slugs).toEqual([slug]);
+    expect(result.pages_stripped).toBe(0);
+    expect(result.marker_lines_removed).toBe(0);
+    expect(page?.compiled_truth).toBe(seeded.compiled_truth);
+    expect(await factRows(slug, value.id)).toHaveLength(1);
+    const backupDir = join(testRoot, 'concurrent-reference-backup');
+    expect(backupFiles(backupDir)).toEqual(['companies__strip-concurrent-reference.md']);
+    expect(readFileSync(join(backupDir, backupFiles(backupDir)[0]!), 'utf8')).toBe(seeded.compiled_truth);
+  } finally {
+    (engine as unknown as { transaction: typeof engine.transaction }).transaction = originalTransaction;
+  }
+});
+
+test('rolls back the original page when the in-transaction read-back mismatches', async () => {
   const slug = 'companies/strip-readback-restore';
   const value = fact('readback-restore');
   const seeded = await seedPage(slug, `## Dreaming facts\nDated source observations; older entries do not supersede later facts.\n\n${marker(value)}`);
@@ -300,20 +505,29 @@ test('restores the full backup text when the post-write read-back mismatches', a
   expect(migration.failures).toBe(0);
   const backupDir = join(testRoot, 'readback-backup');
 
-  const originalGetPage = engine.getPage;
   let injected = false;
-  (engine as unknown as { getPage: typeof engine.getPage }).getPage = async function (this: unknown, ...args: Parameters<typeof engine.getPage>) {
-    // Keep `this`: inside a transaction the engine is a different object; binding to the outer engine would deadlock.
-    const page = await originalGetPage.apply(this as never, args);
-    if (!injected && this === engine && page && !page.compiled_truth.includes('<!-- dream:')) {
+  const originalTransaction = engine.transaction;
+  const boundTransaction = engine.transaction.bind(engine);
+  (engine as unknown as { transaction: typeof engine.transaction }).transaction = async callback => boundTransaction(async transactionEngine => {
+    const originalPutPage = transactionEngine.putPage.bind(transactionEngine);
+    (transactionEngine as unknown as { putPage: typeof transactionEngine.putPage }).putPage = async (...args) => {
+      const written = await originalPutPage(...args);
       injected = true;
-      return { ...page, compiled_truth: `${page.compiled_truth}\nreadback mismatch` };
-    }
-    return page;
-  };
+      return written;
+    };
+    const originalGetPage = transactionEngine.getPage.bind(transactionEngine);
+    (transactionEngine as unknown as { getPage: typeof transactionEngine.getPage }).getPage = async (...args) => {
+      const page = await originalGetPage(...args);
+      if (injected && page && !page.compiled_truth.includes('<!-- dream:')) {
+        return { ...page, compiled_truth: page.compiled_truth + '\nreadback mismatch' };
+      }
+      return page;
+    };
+    return callback(transactionEngine);
+  });
   try {
     const result = await run({ slug, apply: true, phase: 'strip', backupDir });
-    const page = await originalGetPage.call(engine, slug, { sourceId: 'default' });
+    const page = await engine.getPage(slug, { sourceId: 'default' });
     expect(injected).toBe(true);
     expect(result.failures).toBe(1);
     expect(result.failure_slugs).toEqual([slug]);
@@ -323,6 +537,6 @@ test('restores the full backup text when the post-write read-back mismatches', a
     expect(backupFiles(backupDir)).toEqual(['companies__strip-readback-restore.md']);
     expect(readFileSync(join(backupDir, backupFiles(backupDir)[0]!), 'utf8')).toBe(seeded.compiled_truth);
   } finally {
-    (engine as unknown as { getPage: typeof engine.getPage }).getPage = originalGetPage;
+    (engine as unknown as { transaction: typeof engine.transaction }).transaction = originalTransaction;
   }
 }, 60_000);

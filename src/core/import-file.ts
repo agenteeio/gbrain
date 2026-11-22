@@ -286,6 +286,8 @@ export async function importFromContent(
     reuseSegments?: SegmentedImport;
     /** Untrusted caller (remote MCP put_page: `ctx.remote !== false`); drives the remote fence merge and hidden rows. */
     remote?: boolean;
+    /** Trusted internal text rewrite that has already passed markdown screening; preserves body line endings through the canonical import pipeline. */
+    compiledTruthOverride?: string;
     /** GST-2891: with `remote`, the writer read the page without its held fence rows (worldOnlyFacts), so the merge restores them as stored. */
     restoreHeldRows?: boolean;
     /**
@@ -438,7 +440,14 @@ export async function importFromContent(
     const kept = opts.remote === true && existing ? await mergeHiddenFactRows(engine, slug, parsed, existing, opts.restoreHeldRows) : null;
     const fenceFields = { ...fences.fields, ...(kept?.count ? { privateRowsKept: kept } : {}) };
     const { assertPreparedFactWithdrawals, preserveWithdrawnFenceRows } = await import('./facts/withdrawal.ts');
-    parsed.compiled_truth = (await preserveWithdrawnFenceRows(engine, sourceId ?? 'default', parsed.compiled_truth, slug)).trim();
+    const preservedTruth = await preserveWithdrawnFenceRows(engine, sourceId ?? 'default', parsed.compiled_truth, slug);
+    parsed.compiled_truth = preservedTruth.trim();
+    if (opts.compiledTruthOverride !== undefined) {
+      if (opts.remote !== false) throw new Error('compiled_truth_override_requires_local');
+      const override = sanitizeText(opts.compiledTruthOverride);
+      if (parsed.compiled_truth !== override.trim()) throw new Error('compiled_truth_override_mismatch');
+      parsed.compiled_truth = override;
+    }
     parsed.timeline = (await preserveWithdrawnFenceRows(engine, sourceId ?? 'default', parsed.timeline, slug)).trim();
 
     // #1035: absence of an explicit frontmatter `type:` on an EXISTING page
