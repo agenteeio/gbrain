@@ -59,7 +59,13 @@ type StoreDreamRequest = (
     }>;
     links: unknown[];
   },
-) => Promise<{ updated: string[]; readbacks: unknown[]; failures: unknown[] }>;
+) => Promise<{
+  updated: string[];
+  readbacks: unknown[];
+  failures: unknown[];
+  facts_inserted: number;
+  readback_mismatches: number;
+}>;
 
 const toolPath = resolve(import.meta.dir, '../ops/dreaming/strip_dreaming_blocks.ts');
 const writerPath = resolve(import.meta.dir, '../ops/dreaming/gbrain-dream-store.ts');
@@ -343,6 +349,37 @@ test('preserves the final retained line ending when the dreaming section is at E
   expect(result.pages_stripped).toBe(1);
   expect(result.marker_lines_removed).toBe(1);
   expect(page?.compiled_truth).toBe('# P\nKEEP\n');
+});
+
+test('stores facts on a stripped page without changing its final line ending', async () => {
+  const slug = 'companies/p-eof-then-facts';
+  const exactMarker = '- **2026-11-21** — Safe fact [Source: archive/a, 2026-11-21; evidence: “Evidence”] <!-- dream:a -->';
+  await seedPageTruth(slug, '# P\nKEEP\n## Dreaming facts\n' + exactMarker);
+
+  const stripped = await run({ slug, apply: true, phase: 'all', backupDir: join(testRoot, 'eof-facts-backup') });
+  const strippedPage = await engine.getPage(slug, { sourceId: 'default' });
+  expect(stripped.failures).toBe(0);
+  expect(strippedPage?.compiled_truth).toBe('# P\nKEEP\n');
+
+  const writer = storeDreamRequest;
+  if (!writer) throw new Error('dream store writer not loaded');
+  const stored = await writer(engine, {
+    run_id: 'eof-facts',
+    pages: [{
+      slug,
+      title: strippedPage!.title,
+      type: strippedPage!.type,
+      facts: [{ id: 'b', date: '2026-11-21', summary: 'Second safe fact', source: 'archive/a', quote: 'Evidence' }],
+      references: [],
+    }],
+    links: [],
+  });
+  const finalPage = await engine.getPage(slug, { sourceId: 'default' });
+
+  expect(stored.facts_inserted).toBe(1);
+  expect(stored.failures).toHaveLength(0);
+  expect(stored.readback_mismatches).toBe(0);
+  expect(finalPage?.compiled_truth).toBe('# P\nKEEP\n');
 });
 
 test('rejects a truncated backup before writing page text', async () => {

@@ -269,8 +269,9 @@ export async function storeDreamRequest(
               }
 
               const check = await tx.getPage(action.slug, { sourceId: 'default' });
-              if (!check || check.compiled_truth !== truth.trim() || (action.type === 'project' && check.type !== 'project')) throw new Error('readback_mismatch');
-              const expectedSha256 = digest(truth.trim());
+              const expectedTruth = bodyChanged ? truth.trim() : truth;
+              if (!check || check.compiled_truth !== expectedTruth || (action.type === 'project' && check.type !== 'project')) throw new Error('readback_mismatch');
+              const expectedSha256 = digest(expectedTruth);
               const readbackSha256 = digest(check.compiled_truth);
               if (expectedSha256 !== readbackSha256) throw new Error('readback_mismatch');
               const changed = bodyChanged || timelineAdded > 0 || factsInserted > 0;
