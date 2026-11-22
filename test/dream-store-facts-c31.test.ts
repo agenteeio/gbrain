@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { PGLiteEngine } from '../src/core/pglite-engine.ts';
 import { importFromContent } from '../src/core/import-file.ts';
 
@@ -17,6 +18,28 @@ type StoreDreamRequest = (engine: PGLiteEngine, request: DreamRequest) => Promis
 
 let engine: PGLiteEngine;
 let cachedStore: StoreDreamRequest | undefined;
+const writerPath = resolve(import.meta.dir, '../ops/dreaming/gbrain-dream-store.ts');
+const installedWriterPath = '/Users/danielstojanovic/bin/gbrain-dream-store.ts';
+const checkoutRoot = '/Users/danielstojanovic/code/gbrain';
+const coreModules = ['engine-factory', 'engine', 'config', 'import-file', 'markdown'] as const;
+const runtimeImportTargets = ['engine-factory', 'config', 'import-file', 'markdown'].map(
+  module => `${checkoutRoot}/src/core/${module}.ts`,
+);
+
+function localTestSource(source: string, loaderDirectory: string): string {
+  let result = source;
+  for (const module of coreModules) {
+    const localPath = resolve(import.meta.dir, `../src/core/${module}.ts`);
+    const testSpecifier = relative(loaderDirectory, localPath);
+    const previousRelativeSpecifier = `../../src/core/${module}.ts`;
+    const installedAbsoluteSpecifier = `${checkoutRoot}/src/core/${module}.ts`;
+    for (const specifier of [previousRelativeSpecifier, installedAbsoluteSpecifier]) {
+      result = result.replaceAll(`'${specifier}'`, `'${testSpecifier}'`);
+      result = result.replaceAll(`"${specifier}"`, `"${testSpecifier}"`);
+    }
+  }
+  return result;
+}
 
 beforeAll(async () => {
   engine = new PGLiteEngine();
@@ -36,9 +59,13 @@ async function storeWriter(): Promise<StoreDreamRequest> {
   // the red-first baseline failure away from the live brain.
   const originalHome = process.env.HOME;
   const isolatedHome = mkdtempSync(join(import.meta.dir, '.dream-store-home-'));
+  const loaderDirectory = mkdtempSync(join(dirname(writerPath), '.dream-store-loader-'));
+  const loaderPath = join(loaderDirectory, 'gbrain-dream-store.ts');
   process.env.HOME = isolatedHome;
   try {
-    const loaded = await import('../ops/dreaming/gbrain-dream-store.ts') as unknown as { storeDreamRequest?: unknown };
+    const source = readFileSync(writerPath, 'utf8');
+    writeFileSync(loaderPath, localTestSource(source, loaderDirectory), 'utf8');
+    const loaded = await import(pathToFileURL(loaderPath).href) as unknown as { storeDreamRequest?: unknown };
     if (typeof loaded.storeDreamRequest !== 'function') throw new Error('missing storeDreamRequest export');
     cachedStore = loaded.storeDreamRequest as StoreDreamRequest;
     return cachedStore;
@@ -46,6 +73,7 @@ async function storeWriter(): Promise<StoreDreamRequest> {
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
     rmSync(isolatedHome, { recursive: true, force: true });
+    rmSync(loaderDirectory, { recursive: true, force: true });
   }
 }
 
@@ -61,6 +89,18 @@ async function seedPage(slug: string, title: string, body: string) {
 function requestFor(slug: string, facts: DreamFact[]): DreamRequest {
   return { run_id: 'c31-test-run', pages: [{ slug, title: 'Dream Test', type: 'company', facts, references: [] }], links: [] };
 }
+
+test('the installed writer resolves all runtime imports from ~/bin', () => {
+  const source = readFileSync(writerPath, 'utf8');
+  const coreImports = [...source.matchAll(/from ['"]([^'"]*\/src\/core\/[^'"]+\.ts)['"]/g)].map(match => match[1]!);
+  const expectedImports = coreModules.map(module => `${checkoutRoot}/src/core/${module}.ts`);
+  expect(coreImports).toEqual(expectedImports);
+
+  const runtimeImports = coreImports.filter(specifier => !specifier.endsWith('/engine.ts'));
+  expect(runtimeImports).toEqual(runtimeImportTargets);
+  const installedDirectory = dirname(installedWriterPath);
+  expect(runtimeImports.map(specifier => resolve(installedDirectory, specifier))).toEqual(runtimeImportTargets);
+});
 
 test('the writer exports an import-safe function', async () => {
   expect(typeof await storeWriter()).toBe('function');
@@ -128,11 +168,12 @@ test('a page with the old Dreaming facts block keeps its text and page row uncha
 test('uses v331a fact links when those columns exist and tolerates their absence otherwise', async () => {
   const slug = 'companies/dream-c31-v331a';
   const page = await seedPage(slug, 'Dream C31 V331a', 'Optional provenance columns are supported.');
+  const sourcePage = await seedPage('archive/sessions/s1', 'Dream C31 Evidence', 'The original evidence page.');
   await engine.executeRaw('ALTER TABLE facts ADD COLUMN source_page_id INTEGER');
   await engine.executeRaw('ALTER TABLE facts ADD COLUMN caused_by_event INTEGER');
   await engine.executeRaw('ALTER TABLE facts ADD COLUMN caused_by_task_id BIGINT');
 
-  const fact: DreamFact = { id: 'optional-fact', date: '2026-11-22', summary: 'Acme Example moved its planning review', source: 'session-v331a', quote: 'We moved the review to Thursday.' };
+  const fact: DreamFact = { id: 'optional-fact', date: '2026-11-22', summary: 'Acme Example moved its planning review', source: sourcePage.slug, quote: 'We moved the review to Thursday.' };
   const result = await (await storeWriter())(engine, requestFor(slug, [fact]));
   const rows = await engine.executeRaw<{ source_page_id: number | null; caused_by_event: number | null; caused_by_task_id: number | null; timeline_id: number | null }>(
     `SELECT f.source_page_id, f.caused_by_event, f.caused_by_task_id, t.id AS timeline_id
@@ -143,8 +184,102 @@ test('uses v331a fact links when those columns exist and tolerates their absence
   expect(result.failures).toEqual([]);
   expect(result.facts_inserted).toBe(1);
   expect(rows).toHaveLength(1);
-  expect(rows[0]?.source_page_id).toBe(page.id);
+  expect(sourcePage.id).not.toBe(page.id);
+  expect(rows[0]?.source_page_id).toBe(sourcePage.id);
   expect(rows[0]?.caused_by_event).toBe(rows[0]?.timeline_id);
   expect(rows[0]?.caused_by_event).not.toBeNull();
   expect(rows[0]?.caused_by_task_id).toBeNull();
+
+  await engine.executeRaw(
+    'UPDATE facts SET source_page_id=$1 WHERE source_id=$2 AND source=$3 AND fact=$4',
+    [page.id, 'default', 'dream-cycle', fact.summary],
+  );
+  const unresolvedRetry = { ...fact, source: 'archive/sessions/missing' };
+  const retry = await (await storeWriter())(engine, requestFor(slug, [unresolvedRetry]));
+  const retryRows = await engine.executeRaw<{ source_page_id: number | null }>(
+    'SELECT source_page_id FROM facts WHERE source_id=$1 AND source=$2 AND fact=$3',
+    ['default', 'dream-cycle', fact.summary],
+  );
+  expect(retry.failures).toEqual([]);
+  expect(retry.facts_inserted).toBe(0);
+  expect(retryRows[0]?.source_page_id).toBeNull();
+});
+
+test('a fact-only request promotes an existing concept page to project without changing its truth', async () => {
+  const slug = 'companies/dream-c31-project';
+  const page = await seedPage(slug, 'Dream C31 Project', 'Current summary.');
+  const request = requestFor(slug, [
+    { id: 'project-fact', date: '2026-11-22', summary: 'Acme Example opened a new office', source: 'archive/sessions/project', quote: 'We opened an office.' },
+  ]);
+  request.pages[0]!.type = 'project';
+
+  const result = await (await storeWriter())(engine, request);
+  const after = await engine.getPage(slug, { sourceId: 'default' });
+
+  expect(result.failures).toEqual([]);
+  expect(result.facts_inserted).toBe(1);
+  expect(after?.type).toBe('project');
+  expect(after?.compiled_truth).toBe(page.compiled_truth);
+});
+
+test('an existing empty summary stays empty while its fact is stored', async () => {
+  const slug = 'companies/dream-c31-empty-summary';
+  await seedPage(slug, 'Dream C31 Empty Summary', 'Temporary seed text.');
+  await engine.executeRaw('UPDATE pages SET compiled_truth = $1 WHERE source_id=$2 AND slug=$3', ['', 'default', slug]);
+  const request = requestFor(slug, [
+    { id: 'empty-summary-fact', date: '2026-11-22', summary: 'Acme Example opened an office', source: 'archive/sessions/empty', quote: 'We opened an office.' },
+  ]);
+
+  const result = await (await storeWriter())(engine, request);
+  const after = await engine.executeRaw<{ compiled_truth: string }>(
+    'SELECT compiled_truth FROM pages WHERE source_id=$1 AND slug=$2', ['default', slug],
+  );
+
+  expect(result.failures).toEqual([]);
+  expect(result.facts_inserted).toBe(1);
+  expect(after[0]?.compiled_truth).toBe('');
+});
+
+test('a new page import records the first fresh fact source URI', async () => {
+  const slug = 'companies/dream-c31-source-uri-new';
+  const request = requestFor(slug, [
+    { id: 'source-uri-new', date: '2026-11-22', summary: 'Acme Example opened an office', source: 'archive/sessions/s1', quote: 'We opened an office.' },
+  ]);
+
+  const result = await (await storeWriter())(engine, request);
+  const rows = await engine.executeRaw<{ source_uri: string | null }>(
+    'SELECT source_uri FROM pages WHERE source_id=$1 AND slug=$2', ['default', slug],
+  );
+
+  expect(result.failures).toEqual([]);
+  expect(rows[0]?.source_uri).toBe('archive/sessions/s1');
+});
+
+test('a referenced existing page records the first fresh fact URI in request order', async () => {
+  const slug = 'companies/dream-c31-source-uri-existing';
+  await seedPage(slug, 'Dream C31 Existing Source URI', 'Current summary.');
+  const reference = await seedPage('companies/dream-c31-reference', 'Dream C31 Reference', 'Referenced page.');
+  const priorFact: DreamFact = {
+    id: 'prior-source-uri', date: '2026-11-20', summary: 'Acme Example hired a finance lead',
+    source: 'archive/sessions/prior', quote: 'Our finance lead starts Monday.',
+  };
+  const first = await (await storeWriter())(engine, requestFor(slug, [priorFact]));
+  expect(first.failures).toEqual([]);
+  expect(first.facts_inserted).toBe(1);
+
+  const request = requestFor(slug, [
+    priorFact,
+    { id: 'later-source-uri', date: '2026-11-23', summary: 'Acme Example opened a second office', source: 'archive/sessions/later', quote: 'We opened another office.' },
+    { id: 'fresh-source-uri', date: '2026-11-22', summary: 'Acme Example opened an office', source: 'archive/sessions/fresh', quote: 'We opened an office.' },
+  ]);
+  request.pages[0]!.references = [{ slug: reference.slug, title: reference.title, context: 'Related context.' }];
+
+  const result = await (await storeWriter())(engine, request);
+  const rows = await engine.executeRaw<{ source_uri: string | null }>(
+    'SELECT source_uri FROM pages WHERE source_id=$1 AND slug=$2', ['default', slug],
+  );
+
+  expect(result.failures).toEqual([]);
+  expect(result.facts_inserted).toBe(2);
+  expect(rows[0]?.source_uri).toBe('archive/sessions/later');
 });

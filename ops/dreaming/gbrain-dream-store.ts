@@ -2,11 +2,11 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import { createEngine } from '../../src/core/engine-factory.ts';
-import type { BrainEngine } from '../../src/core/engine.ts';
-import { toEngineConfig } from '../../src/core/config.ts';
-import { importFromContent } from '../../src/core/import-file.ts';
-import { serializeMarkdown } from '../../src/core/markdown.ts';
+import { createEngine } from '/Users/danielstojanovic/code/gbrain/src/core/engine-factory.ts';
+import type { BrainEngine } from '/Users/danielstojanovic/code/gbrain/src/core/engine.ts';
+import { toEngineConfig } from '/Users/danielstojanovic/code/gbrain/src/core/config.ts';
+import { importFromContent } from '/Users/danielstojanovic/code/gbrain/src/core/import-file.ts';
+import { serializeMarkdown } from '/Users/danielstojanovic/code/gbrain/src/core/markdown.ts';
 
 interface DreamFact {
   id: string;
@@ -113,7 +113,7 @@ async function factOptionalColumns(engine: BrainEngine): Promise<Set<string>> {
 async function writeFactLinks(
   engine: BrainEngine,
   factId: number,
-  pageId: number,
+  sourcePageId: number | null,
   eventId: number | null,
   taskId: number | string | null | undefined,
   columns: ReadonlySet<string>,
@@ -126,7 +126,10 @@ async function writeFactLinks(
     assignments.push(`${column} = COALESCE(${column}, $${values.length})`);
   };
 
-  add('source_page_id', pageId);
+  if (columns.has('source_page_id')) {
+    values.push(sourcePageId);
+    assignments.push(`source_page_id = $${values.length}`);
+  }
   add('caused_by_event', eventId);
   add('caused_by_task_id', taskId);
   if (assignments.length === 0) return;
@@ -173,12 +176,26 @@ export async function storeDreamRequest(
               const fm: Record<string, unknown> = { ...(old?.frontmatter ?? {}), title: old?.title || action.title, type: old?.type || action.type };
               if (action.type === 'project') fm.type = 'project';
               if (!old && action.aliases?.length) fm.aliases = action.aliases;
-              let truth = old?.compiled_truth || `# ${action.title}\n`;
+              let truth = old?.compiled_truth ?? `# ${action.title}\n`;
               const facts = [...action.facts].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
               const refs = action.references.filter(r => !truth.includes(`<!-- dream-ref:${r.slug} -->`));
-              // Facts are rows now. Only references change an existing page; a
-              // page is still created when it has facts but does not exist yet.
-              const bodyChanged = refs.length > 0 || (!old && facts.length > 0);
+              const knownFactIds = new Map<string, number>();
+              const checkedFactSessions = new Set<string>();
+              for (const fact of facts) {
+                const sourceSession = dreamFactSession(action.slug, fact.id);
+                if (checkedFactSessions.has(sourceSession)) continue;
+                checkedFactSessions.add(sourceSession);
+                const prior = await tx.executeRaw<{ id: number }>(
+                  'SELECT id FROM facts WHERE source_id=$1 AND source=$2 AND source_session=$3 ORDER BY id LIMIT 1',
+                  ['default', DREAM_FACT_SOURCE, sourceSession],
+                );
+                if (prior.length) knownFactIds.set(sourceSession, Number(prior[0]!.id));
+              }
+              const firstFreshFact = action.facts.find(fact => !knownFactIds.has(dreamFactSession(action.slug, fact.id)));
+              const metadataChanged = Boolean(old && fm.type !== old.type);
+              // Facts are rows now. References and required metadata changes
+              // update existing pages; facts create a page when none exists.
+              const bodyChanged = refs.length > 0 || (!old && facts.length > 0) || metadataChanged;
               if (old && bodyChanged) options.recordTouched?.(action.slug, old.compiled_truth, request.run_id);
               if (refs.length) {
                 if (!truth.includes('## Related entities')) truth += '\n\n## Related entities\n';
@@ -188,7 +205,7 @@ export async function storeDreamRequest(
                 const content = serializeMarkdown(fm, truth, old?.timeline || '', { type: fm.type as any, title: fm.title as string, tags: [] });
                 const written = await importFromContent(tx, action.slug, content, {
                   sourceId: 'default', noEmbed: true, remote: false,
-                  source_kind: 'dream-cycle', source_uri: null,
+                  source_kind: 'dream-cycle', source_uri: firstFreshFact?.source ?? null,
                   ingested_via: 'codex-luna-dreaming',
                 });
                 if (!['imported', 'skipped'].includes(written.status) || written.quarantined) throw new Error('write_not_imported');
@@ -217,13 +234,9 @@ export async function storeDreamRequest(
               let factsVerified = 0;
               for (const fact of facts) {
                 const sourceSession = dreamFactSession(action.slug, fact.id);
-                const prior = await tx.executeRaw<{ id: number }>(
-                  'SELECT id FROM facts WHERE source_id=$1 AND source=$2 AND source_session=$3 ORDER BY id LIMIT 1',
-                  ['default', DREAM_FACT_SOURCE, sourceSession],
-                );
-                let factId: number;
-                if (prior.length) {
-                  factId = Number(prior[0]!.id);
+                let factId = knownFactIds.get(sourceSession);
+                if (factId !== undefined) {
+                  // The deterministic source session already identifies this fact.
                 } else {
                   const inserted = await tx.insertFact({
                     fact: fact.summary,
@@ -235,9 +248,13 @@ export async function storeDreamRequest(
                     source_session: sourceSession,
                   }, { source_id: 'default' });
                   factId = inserted.id;
+                  knownFactIds.set(sourceSession, factId);
                   factsInserted++;
                 }
-                await writeFactLinks(tx, factId, page.id, timelineIds.get(fact.id) ?? null, fact.caused_by_task_id, optionalColumns);
+                const sourcePage = optionalColumns.has('source_page_id')
+                  ? await tx.getPage(fact.source, { sourceId: 'default' })
+                  : null;
+                await writeFactLinks(tx, factId, sourcePage ? Number(sourcePage.id) : null, timelineIds.get(fact.id) ?? null, fact.caused_by_task_id, optionalColumns);
                 const factCheck = await tx.executeRaw<{ id: number }>(
                   'SELECT id FROM facts WHERE id=$1 AND source_id=$2 AND source=$3 AND source_session=$4 AND fact=$5',
                   [factId, 'default', DREAM_FACT_SOURCE, sourceSession, fact.summary],
