@@ -206,6 +206,11 @@ test('rolls the whole page unit back when timeline read-back fails', async () =>
   expect(result.pages_moved).toBe(0);
   expect(result.failures).toBe(1);
   expect(result.failure_slugs).toEqual([data.page.slug]);
+  expect(result.failure_details).toHaveLength(1);
+  expect(result.failure_details[0].slug).toBe(data.page.slug);
+  expect(typeof result.failure_details[0].error).toBe('string');
+  expect(result.failure_details[0].error.length).toBeGreaterThan(0);
+  expect(result.failure_details[0].error).not.toContain('://');
   expect(archivePage).toBeNull();
   expect(timeline).toHaveLength(0);
   expect(deletedPage?.deleted_at).toBeNull();

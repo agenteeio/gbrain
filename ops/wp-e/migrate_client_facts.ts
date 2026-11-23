@@ -86,6 +86,7 @@ export interface MigrationResult {
   privacy_skipped_slugs: string[];
   rejected_slugs: string[];
   failure_slugs: string[];
+  failure_details: { slug: string; error: string }[];
   error?: string;
 }
 
@@ -137,6 +138,7 @@ function emptyResult(options: Pick<RunOptions, 'apply'>): MigrationResult {
     privacy_skipped_slugs: [],
     rejected_slugs: [],
     failure_slugs: [],
+    failure_details: [],
   };
 }
 
@@ -144,9 +146,17 @@ function addSlug(list: string[], slug: string): void {
   if (!list.includes(slug)) list.push(slug);
 }
 
-function recordFailure(result: MigrationResult, slug: string): void {
+function redactError(error: unknown): string {
+  const raw = String((error as { message?: unknown } | null)?.message ?? error);
+  return raw
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, '<redacted-url>')
+    .slice(0, 240);
+}
+
+function recordFailure(result: MigrationResult, slug: string, error?: unknown): void {
   result.failures++;
   addSlug(result.failure_slugs, slug);
+  result.failure_details.push({ slug, error: redactError(error) });
 }
 
 function isJhcPage(page: Page): boolean {
@@ -622,8 +632,8 @@ export async function runMigrateClientFacts(
         result.pages_moved++;
         addSlug(result.moved_slugs, page.slug);
       }
-    } catch {
-      recordFailure(result, identity.slug);
+    } catch (error) {
+      recordFailure(result, identity.slug, error);
     }
   }
 
