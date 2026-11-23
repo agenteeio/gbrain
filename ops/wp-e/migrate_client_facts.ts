@@ -222,10 +222,17 @@ function extractFactPage(page: Page): FactPageData {
 }
 
 function isValidArchiveQuote(page: Page, quote: string): boolean {
+  const fm = page.frontmatter ?? {};
+  const offset = fm.offset_seconds;
+  const offsetOk = (typeof offset === 'number' && Number.isFinite(offset))
+    || (typeof offset === 'string' && offset.trim().length > 0);
   return page.type === 'source'
     && page.deleted_at == null
     && page.compiled_truth === quote
-    && page.frontmatter.kind === 'transcript';
+    && fm.kind === 'transcript'
+    && typeof fm.source_slug === 'string' && fm.source_slug.length > 0
+    && typeof fm.speaker === 'string' && fm.speaker.length > 0
+    && offsetOk;
 }
 
 function sameArchiveMetadata(page: Page, data: FactPageData): boolean {
@@ -240,7 +247,10 @@ function sameArchiveRecord(page: Page, expected: Page): boolean {
     && page.id === expected.id
     && page.slug === expected.slug
     && isValidArchiveQuote(page, expected.compiled_truth)
-    && page.frontmatter.kind === expected.frontmatter.kind;
+    && page.frontmatter.kind === expected.frontmatter.kind
+    && page.frontmatter.source_slug === expected.frontmatter.source_slug
+    && page.frontmatter.speaker === expected.frontmatter.speaker
+    && page.frontmatter.offset_seconds === expected.frontmatter.offset_seconds;
 }
 
 async function ensureSourcePageIdColumn(engine: BrainEngine): Promise<void> {

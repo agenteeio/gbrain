@@ -351,6 +351,74 @@ test('keeps distinct statements as separate rows for one quote and archive', asy
   expect((await engine.getPage(second.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true }))?.deleted_at).toBeTruthy();
 });
 
+test('rolls back when a reused archive record attribution changes before read-back', async () => {
+  const data = await seedFactPage({ suffix: 'attr-reuse' });
+  const prior = await seedArchiveRecord(data, `transcript-quotes/attr-${data.page.id}`);
+  const result = await run(data.page, { apply: true }, async (transactionEngine) => {
+    await transactionEngine.executeRaw(
+      `UPDATE pages
+          SET frontmatter = jsonb_build_object('kind','transcript','source_slug','meetings/WRONG','speaker','WRONG','offset_seconds',999)
+        WHERE source_id=$1 AND slug=$2`,
+      [ARCHIVE_SOURCE, prior.slug],
+    );
+  });
+
+  const factPage = await engine.getPage(data.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true });
+  const archivePage = await engine.getPage(prior.slug, { sourceId: ARCHIVE_SOURCE, includeDeleted: true });
+
+  expect(result.failures).toBe(1);
+  expect(result.pages_moved).toBe(0);
+  expect(await timelineRows(prior.slug)).toHaveLength(0);
+  expect(factPage?.deleted_at).toBeNull();
+  expect(archivePage?.frontmatter).toEqual({
+    kind: 'transcript',
+    source_slug: data.meetingSlug,
+    speaker: data.speaker,
+    offset_seconds: data.offsetSeconds,
+  });
+});
+
+test('rolls back when a newly created archive record loses attribution before read-back', async () => {
+  const data = await seedFactPage({ suffix: 'attr-new' });
+  const result = await run(data.page, { apply: true }, async (transactionEngine, context) => {
+    await transactionEngine.executeRaw(
+      `UPDATE pages SET frontmatter = jsonb_build_object('kind','transcript') WHERE source_id=$1 AND slug=$2`,
+      [ARCHIVE_SOURCE, context.archiveSlug],
+    );
+  });
+
+  const factPage = await engine.getPage(data.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true });
+  const archivePage = await engine.getPage(`client-fact-quotes/${data.page.id}`, {
+    sourceId: ARCHIVE_SOURCE,
+    includeDeleted: true,
+  });
+
+  expect(result.failures).toBe(1);
+  expect(result.pages_moved).toBe(0);
+  expect(archivePage).toBeNull();
+  expect(await timelineRows(`client-fact-quotes/${data.page.id}`)).toHaveLength(0);
+  expect(factPage?.deleted_at).toBeNull();
+});
+
+test('does not reuse an incomplete archive record', async () => {
+  const data = await seedFactPage({ suffix: 'incomplete' });
+  await engine.putPage(`transcript-quotes/incomplete-${data.page.id}`, {
+    type: 'source',
+    title: 'Incomplete',
+    compiled_truth: data.quote,
+    frontmatter: { kind: 'transcript' },
+  }, { sourceId: ARCHIVE_SOURCE });
+  const result = await run(data.page, { apply: true });
+
+  const rows = await timelineRows(`client-fact-quotes/${data.page.id}`);
+
+  expect(result.failures).toBe(0);
+  expect(result.pages_moved).toBe(1);
+  expect(result.archive_created).toBe(1);
+  expect(result.archive_reused).toBe(0);
+  expect(rows[0]?.source).toBe(`client-fact-quotes/${data.page.id}`);
+});
+
 test('rejects JHC client pages without writing or backing them up', async () => {
   const data = await seedFactPage({ suffix: 'jhc', client: 'JHC Makler' });
   const backupDir = join(testRoot, 'jhc-backup');
