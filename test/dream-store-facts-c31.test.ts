@@ -166,7 +166,7 @@ test('rejects dream facts with empty or whitespace sources before writing the pa
     ['default', facts.map(fact => fact.summary)],
   );
 
-  expect(result.failures).toEqual([{ page: slug, error: 'fact_source_missing' }]);
+  expect(result.failures as unknown[]).toEqual([{ page: slug, error: 'fact_source_missing' }]);
   expect(page).toBeNull();
   expect(timelines).toEqual([]);
   expect(storedFacts).toEqual([]);
