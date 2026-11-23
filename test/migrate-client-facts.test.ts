@@ -1,0 +1,280 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PGLiteEngine } from '../src/core/pglite-engine.ts';
+import type { BrainEngine } from '../src/core/engine.ts';
+import type { Page } from '../src/core/types.ts';
+import { parsePageIds, runMigrateClientFacts } from '../ops/wp-e/migrate_client_facts.ts';
+
+const DEFAULT_SOURCE = 'default';
+const ARCHIVE_SOURCE = 'archive';
+
+let engine: PGLiteEngine;
+let testRoot: string;
+
+beforeAll(async () => {
+  testRoot = mkdtempSync(join(import.meta.dir, '.migrate-client-facts-test-'));
+  engine = new PGLiteEngine();
+  await engine.connect({ engine: 'pglite' } as never);
+  await engine.initSchema();
+  await engine.executeRaw('ALTER TABLE timeline_entries ADD COLUMN source_page_id INTEGER');
+  await engine.executeRaw("INSERT INTO sources (id, name) VALUES ('archive', 'archive') ON CONFLICT (id) DO NOTHING");
+});
+
+afterAll(async () => {
+  await engine.disconnect();
+  rmSync(testRoot, { recursive: true, force: true });
+}, 60_000);
+
+interface FactFixture {
+  page: Page;
+  companySlug: string;
+  meetingSlug: string;
+  quote: string;
+  speaker: string;
+  offsetSeconds: number;
+  statement: string;
+}
+
+async function seedFactPage(options: {
+  suffix: string;
+  client?: string;
+  statement?: string;
+  quote?: string;
+  compiledTruth?: string;
+  speaker?: string;
+  offsetSeconds?: number;
+  sourceSlug?: string;
+  extraFrontmatter?: Record<string, unknown>;
+}): Promise<FactFixture> {
+  const companySlug = `companies/migration-${options.suffix}`;
+  const meetingSlug = options.sourceSlug ?? `meetings/migration-${options.suffix}`;
+  const factSlug = `facts/client-${options.suffix}`;
+  const quote = options.quote ?? `Exact quote ${options.suffix}`;
+  const speaker = options.speaker ?? 'Speaker Example';
+  const offsetSeconds = options.offsetSeconds ?? 37;
+  const statement = options.statement ?? `Statement ${options.suffix}`;
+
+  await engine.putPage(companySlug, {
+    type: 'company',
+    title: `Company ${options.suffix}`,
+    compiled_truth: `Company page ${options.suffix}`,
+  }, { sourceId: DEFAULT_SOURCE });
+  await engine.putPage(meetingSlug, {
+    type: 'meeting',
+    title: `Meeting ${options.suffix}`,
+    compiled_truth: `Meeting source ${options.suffix}`,
+  }, { sourceId: DEFAULT_SOURCE });
+  const page = await engine.putPage(factSlug, {
+    type: 'client-fact' as never,
+    title: `Fact ${options.suffix}`,
+    compiled_truth: options.compiledTruth ?? statement,
+    frontmatter: {
+      client: options.client ?? `Client ${options.suffix}`,
+      company_page: companySlug,
+      event_date: '2026-11-20',
+      source_slug: meetingSlug,
+      statement,
+      evidence: [{ quote, speaker, offset_seconds: offsetSeconds }],
+      ...options.extraFrontmatter,
+    },
+  }, { sourceId: DEFAULT_SOURCE });
+  return { page, companySlug, meetingSlug, quote, speaker, offsetSeconds, statement };
+}
+
+function run(page: Page, options: { apply?: boolean; backupDir?: string } = {}, beforeReadback?: (engine: BrainEngine, context: { archiveSlug: string; timelineId: number }) => Promise<void>) {
+  return runMigrateClientFacts(engine, {
+    apply: options.apply ?? false,
+    pageIds: [page.id],
+    backupDir: options.backupDir ?? join(testRoot, 'backup'),
+  }, beforeReadback ? { beforeReadback } : undefined);
+}
+
+function filesIn(directory: string): string[] {
+  try {
+    return readdirSync(directory).sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+async function timelineRows(source?: string) {
+  return engine.executeRaw<{
+    id: number;
+    page_id: number;
+    date: string;
+    source: string;
+    summary: string;
+    detail: string;
+    source_page_id: number | null;
+    event_page_id: number | null;
+  }>(
+    `SELECT id, page_id, to_char(date, 'YYYY-MM-DD') AS date, source, summary, detail, source_page_id, event_page_id
+       FROM timeline_entries ${source === undefined ? '' : 'WHERE source=$1'} ORDER BY id`,
+    source === undefined ? [] : [source],
+  );
+}
+
+async function seedArchiveRecord(data: FactFixture, slug: string): Promise<Page> {
+  return engine.putPage(slug, {
+    type: 'source',
+    title: 'Previously archived quote',
+    compiled_truth: data.quote,
+    frontmatter: {
+      kind: 'transcript',
+      source_slug: data.meetingSlug,
+      speaker: data.speaker,
+      offset_seconds: data.offsetSeconds,
+    },
+  }, { sourceId: ARCHIVE_SOURCE });
+}
+
+test('migrates a fact with a byte-exact quote archive, timeline link, backup, and soft-delete', async () => {
+  const data = await seedFactPage({
+    suffix: 'happy',
+    quote: '  Wörtliches Zitat\r\nmit Tab\tund Leerzeichen  ',
+  });
+  const backupDir = join(testRoot, 'happy-backup');
+  const result = await run(data.page, { apply: true, backupDir });
+
+  const archiveSlug = `client-fact-quotes/${data.page.id}`;
+  const archivePage = await engine.getPage(archiveSlug, { sourceId: ARCHIVE_SOURCE });
+  const rows = await timelineRows(archiveSlug);
+  const deletedPage = await engine.getPage(data.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true });
+
+  expect(result.pages_checked).toBe(1);
+  expect(result.pages_moved).toBe(1);
+  expect(result.pages_already_rows).toBe(0);
+  expect(result.archive_created).toBe(1);
+  expect(result.archive_reused).toBe(0);
+  expect(result.failures).toBe(0);
+  expect(archivePage?.type).toBe('source');
+  expect(archivePage?.frontmatter.kind).toBe('transcript');
+  expect(archivePage?.frontmatter.source_slug).toBe(data.meetingSlug);
+  expect(archivePage?.compiled_truth).toBe(data.quote);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    page_id: Number((await engine.getPage(data.companySlug, { sourceId: DEFAULT_SOURCE }))?.id),
+    date: '2026-11-20',
+    source: archiveSlug,
+    summary: data.statement,
+    detail: `${data.quote}\n\nSpeaker: ${data.speaker}\nOffset seconds: ${data.offsetSeconds}`,
+    source_page_id: archivePage?.id,
+    event_page_id: null,
+  });
+  expect(rows[0]!.detail.startsWith(data.quote)).toBe(true);
+  expect(deletedPage?.deleted_at).toBeTruthy();
+  expect(filesIn(backupDir)).toEqual([`${data.page.id}.json`]);
+  const backupPath = join(backupDir, `${data.page.id}.json`);
+  const backupRow = JSON.parse(readFileSync(backupPath, 'utf8')) as Record<string, unknown>;
+  expect(backupRow.id).toBe(data.page.id);
+  expect(backupRow.slug).toBe(data.page.slug);
+  expect(statSync(backupPath).mode & 0o777).toBe(0o600);
+});
+
+test('is idempotent when the timeline row and soft-delete already exist', async () => {
+  const data = await seedFactPage({ suffix: 'idempotent' });
+  const backupDir = join(testRoot, 'idempotent-backup');
+  const first = await run(data.page, { apply: true, backupDir });
+  const backupsAfterFirst = filesIn(backupDir);
+  const second = await run(data.page, { apply: true, backupDir });
+
+  expect(first.pages_moved).toBe(1);
+  expect(second.pages_checked).toBe(1);
+  expect(second.pages_moved).toBe(0);
+  expect(second.pages_already_rows).toBe(1);
+  expect(second.archive_created).toBe(0);
+  expect(second.archive_reused).toBe(1);
+  expect(second.failures).toBe(0);
+  expect(await timelineRows(`client-fact-quotes/${data.page.id}`)).toHaveLength(1);
+  expect(filesIn(backupDir)).toEqual(backupsAfterFirst);
+});
+
+test('rolls the whole page unit back when timeline read-back fails', async () => {
+  const data = await seedFactPage({ suffix: 'rollback' });
+  const backupDir = join(testRoot, 'rollback-backup');
+  const result = await run(data.page, { apply: true, backupDir }, async (transactionEngine, context) => {
+    await transactionEngine.executeRaw('UPDATE timeline_entries SET detail=$2 WHERE id=$1', [context.timelineId, 'changed before read-back']);
+  });
+
+  const deletedPage = await engine.getPage(data.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true });
+  const archivePage = await engine.getPage(`client-fact-quotes/${data.page.id}`, { sourceId: ARCHIVE_SOURCE, includeDeleted: true });
+  const timeline = await timelineRows(`client-fact-quotes/${data.page.id}`);
+
+  expect(result.pages_moved).toBe(0);
+  expect(result.failures).toBe(1);
+  expect(result.failure_slugs).toEqual([data.page.slug]);
+  expect(archivePage).toBeNull();
+  expect(timeline).toHaveLength(0);
+  expect(deletedPage?.deleted_at).toBeNull();
+  expect(filesIn(backupDir)).toEqual([`${data.page.id}.json`]);
+});
+
+test('skips privacy-sensitive pages without writing or backing them up', async () => {
+  const data = await seedFactPage({
+    suffix: 'privacy',
+    compiledTruth: 'The patient diagnosis was discussed.',
+  });
+  const backupDir = join(testRoot, 'privacy-backup');
+  const result = await run(data.page, { apply: true, backupDir });
+
+  expect(result.pages_skipped_privacy).toBe(1);
+  expect(result.privacy_skipped_slugs).toEqual([data.page.slug]);
+  expect(result.pages_moved).toBe(0);
+  expect(result.failures).toBe(0);
+  expect(await engine.getPage(`client-fact-quotes/${data.page.id}`, { sourceId: ARCHIVE_SOURCE })).toBeNull();
+  expect(await timelineRows(`client-fact-quotes/${data.page.id}`)).toHaveLength(0);
+  expect(filesIn(backupDir)).toEqual([]);
+});
+
+test('dry-run predicts the migration without creating backups or rows', async () => {
+  const data = await seedFactPage({ suffix: 'dry-run' });
+  const backupDir = join(testRoot, 'dry-run-backup');
+  const result = await run(data.page, { backupDir });
+
+  expect(result.mode).toBe('dry-run');
+  expect(result.pages_checked).toBe(1);
+  expect(result.pages_moved).toBe(1);
+  expect(result.archive_created).toBe(1);
+  expect(result.failures).toBe(0);
+  expect(await engine.getPage(`client-fact-quotes/${data.page.id}`, { sourceId: ARCHIVE_SOURCE })).toBeNull();
+  expect(await timelineRows(`client-fact-quotes/${data.page.id}`)).toHaveLength(0);
+  expect((await engine.getPage(data.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true }))?.deleted_at).toBeNull();
+  expect(filesIn(backupDir)).toEqual([]);
+});
+
+test('reuses a matching existing archive quote', async () => {
+  const data = await seedFactPage({ suffix: 'reuse' });
+  const priorArchive = await seedArchiveRecord(data, `transcript-quotes/existing-${data.page.id}`);
+  const result = await run(data.page, { apply: true, backupDir: join(testRoot, 'reuse-backup') });
+  const rows = await timelineRows(priorArchive.slug);
+
+  expect(result.pages_moved).toBe(1);
+  expect(result.archive_created).toBe(0);
+  expect(result.archive_reused).toBe(1);
+  expect(result.failures).toBe(0);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.source_page_id).toBe(priorArchive.id);
+  expect(await engine.getPage(priorArchive.slug, { sourceId: ARCHIVE_SOURCE })).not.toBeNull();
+  expect(await engine.getPage(`client-fact-quotes/${data.page.id}`, { sourceId: ARCHIVE_SOURCE })).toBeNull();
+});
+
+test('rejects JHC client pages without writing or backing them up', async () => {
+  const data = await seedFactPage({ suffix: 'jhc', client: 'JHC Makler' });
+  const backupDir = join(testRoot, 'jhc-backup');
+  const result = await run(data.page, { apply: true, backupDir });
+
+  expect(result.pages_rejected).toBe(1);
+  expect(result.rejected_slugs).toEqual([data.page.slug]);
+  expect(result.pages_moved).toBe(0);
+  expect(result.failures).toBe(0);
+  expect(await engine.getPage(`client-fact-quotes/${data.page.id}`, { sourceId: ARCHIVE_SOURCE })).toBeNull();
+  expect(await timelineRows(`client-fact-quotes/${data.page.id}`)).toHaveLength(0);
+  expect(filesIn(backupDir)).toEqual([]);
+});
+
+test('reads IDs from the copied page inventory and from an explicit ID list', () => {
+  expect(parsePageIds('[{"id":"117463"},{"id":124254}]')).toEqual([117463, 124254]);
+  expect(parsePageIds('12\n13\n12\n')).toEqual([12, 13]);
+});
