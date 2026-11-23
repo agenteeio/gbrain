@@ -493,6 +493,40 @@ test('dry-run predicts one archive for numeric and string offsets with distinct 
   expect(applied).toMatchObject(expected);
 });
 
+test('dry-run rejects an existing timeline row without an archive record like apply', async () => {
+  const data = await seedFactPage({ suffix: 'dry-orphan-row' });
+  const company = await engine.getPage(data.companySlug, { sourceId: DEFAULT_SOURCE });
+  const archiveSlug = `client-fact-quotes/${data.page.id}`;
+  await engine.executeRaw(
+    `INSERT INTO timeline_entries (page_id, date, source, summary, detail, source_page_id)
+      VALUES ($1, '2026-11-20', $2, $3, $4, NULL)`,
+    [company!.id, archiveSlug, data.statement, `${data.quote}\n\nSpeaker: ${data.speaker}\nOffset seconds: ${data.offsetSeconds}`],
+  );
+
+  const dryRun = await runMigrateClientFacts(engine, {
+    apply: false,
+    pageIds: [data.page.id],
+    backupDir: join(testRoot, 'dry-orphan-backup'),
+  });
+  const expected = {
+    pages_checked: 1,
+    pages_moved: 0,
+    failures: 1,
+    archive_created: 0,
+  };
+  expect(dryRun).toMatchObject(expected);
+
+  const applied = await runMigrateClientFacts(engine, {
+    apply: true,
+    pageIds: [data.page.id],
+    backupDir: join(testRoot, 'dry-orphan-backup-apply'),
+  });
+  expect(applied).toMatchObject(expected);
+  expect(await engine.getPage(archiveSlug, { sourceId: ARCHIVE_SOURCE, includeDeleted: true })).toBeNull();
+  expect(await timelineRows(archiveSlug)).toHaveLength(1);
+  expect((await engine.getPage(data.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true }))?.deleted_at).toBeNull();
+});
+
 test('rejects JHC client pages without writing or backing them up', async () => {
   const data = await seedFactPage({ suffix: 'jhc', client: 'JHC Makler' });
   const backupDir = join(testRoot, 'jhc-backup');

@@ -501,16 +501,14 @@ async function previewPage(
   const archiveSlug = persisted?.slug ?? plannedArchive?.slug ?? data.archiveSlug;
   const archiveExists = persisted !== null || plannedArchive !== undefined;
 
-  if (persisted) {
-    const priorRows = await timelineRowsForFact(engine, company.id, { ...data, archiveSlug });
-    if (priorRows.length > 1) throw new Error('timeline_row_ambiguous');
-    if (priorRows.length === 1) {
-      const prior = priorRows[0]!;
-      if (verifyTimelineRow(prior, company.id, persisted.id, { ...data, archiveSlug })) {
-        return { archiveCreated: false, alreadyExisted: true };
-      }
-      throw new Error('timeline_row_conflict');
+  const priorRows = await timelineRowsForFact(engine, company.id, { ...data, archiveSlug });
+  if (priorRows.length > 1) throw new Error('timeline_row_ambiguous');
+  if (priorRows.length === 1) {
+    const prior = priorRows[0]!;
+    if (persisted && verifyTimelineRow(prior, company.id, persisted.id, { ...data, archiveSlug })) {
+      return { archiveCreated: false, alreadyExisted: true };
     }
+    throw new Error('timeline_row_conflict');
   }
 
   const rowKey = `${company.id}|${data.eventDate}|${archiveSlug}|${data.summary}`;
