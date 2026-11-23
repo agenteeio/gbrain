@@ -25,3 +25,19 @@ No live brain was accessed. No commit or push was made.
 2. The local dependency set is incomplete (`@ai-sdk/provider-utils` and `tsc` are unavailable); the requested test and typecheck gates could not complete without installing packages, which the brief forbids.
 
 The migration registry generation and prescribed verification need to be rerun once those local access and dependency blockers are resolved.
+
+## Round 2 — split facts-kind validation
+
+- v332 now leaves an already-widened `facts_kind_check` untouched. Otherwise it adds the nine-kind predicate as `NOT VALID`, avoiding the full-table scan under its short DDL lock while PostgreSQL continues checking new and updated rows.
+- Added v333, `validate_facts_kind_check`, as its own transactional migration. It validates only an existing, unvalidated constraint; rerunning either migration is safe.
+- Registered v333 and set `LATEST_SCHEMA_VERSION` to 333. The generator remains blocked by the repository's existing `EPERM` read denial, so both generated files were updated by hand as the brief directs.
+- Rollback is two phases: phase 1 restores tracked kinds and adds the legacy check `NOT VALID`; phase 2 validates it after phase 1 commits. Forward upgrades require no manual step.
+
+## Round 2 verification
+
+- `env -u DATABASE_URL -u GBRAIN_DATABASE_URL bun test test/facts-kind-spec-v332.test.ts test/migrations-v145.test.ts` — **2 files, 0 passed, 2 failed, 2 unhandled errors**. Bun stopped before executing test bodies after `EPERM` reading `src/core/search/private-visibility.ts`; the second file's unhandled error had no detail. No permission change or workaround was attempted.
+- `git diff --check` exited 0 but emitted `Operation not permitted` for unrelated private files during its worktree scan, so it is not reported as a clean whole-worktree check.
+- A direct structural and whitespace check of the **7 named migration, registry, test, and result files** passed: v333 is registered once, both version stamps are 333, the v332/v333 and rollback phase shapes are present, and the files have no trailing whitespace or missing final newline.
+- The requested scan for stale v332 latest-version assertions under `test/` and `src/` was incomplete because the OS denied reads of private files. The visible assertion in `test/facts-kind-spec-v332.test.ts` now expects 333.
+
+No live brain was accessed. No network, commit, or push was used.

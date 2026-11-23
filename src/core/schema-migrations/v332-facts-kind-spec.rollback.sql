@@ -1,3 +1,5 @@
+-- Run phase 1 and phase 2 as separate transactions. Execute this file with
+-- psql without a wrapping BEGIN, or run each phase in separate -c invocations.
 DO $$ BEGIN
   IF to_regclass('facts_kind_backfill_v332') IS NULL THEN
     RAISE EXCEPTION 'Cannot roll back v332: facts_kind_backfill_v332 is missing';
@@ -25,5 +27,8 @@ DO $$ BEGIN
 
   ALTER TABLE facts DROP CONSTRAINT IF EXISTS facts_kind_check;
   ALTER TABLE facts ADD CONSTRAINT facts_kind_check
-    CHECK (kind IN ('event','preference','commitment','belief','fact','idea'));
+    CHECK (kind IN ('event','preference','commitment','belief','fact','idea')) NOT VALID;
 END $$;
+
+-- PHASE 2: run as a separate transaction after phase 1 commits
+ALTER TABLE facts VALIDATE CONSTRAINT facts_kind_check;

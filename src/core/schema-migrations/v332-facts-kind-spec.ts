@@ -13,15 +13,20 @@ export const v332: Migration = {
     );
 
     DO $$ BEGIN
-      IF EXISTS (
+      IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conname = 'facts_kind_check'
           AND conrelid = 'facts'::regclass
+          AND pg_get_constraintdef(oid) LIKE '%metric%'
       ) THEN
-        ALTER TABLE facts DROP CONSTRAINT facts_kind_check;
+        ALTER TABLE facts DROP CONSTRAINT IF EXISTS facts_kind_check;
+        -- The old validated six-kind check implies this widened predicate for
+        -- every existing row. NOT VALID avoids scanning the table while the
+        -- short ACCESS EXCLUSIVE DDL lock is held; new and updated rows are
+        -- still checked as soon as the constraint is added.
+        ALTER TABLE facts ADD CONSTRAINT facts_kind_check
+          CHECK (kind IN ('event','preference','commitment','belief','fact','idea','state','rule','metric')) NOT VALID;
       END IF;
-      ALTER TABLE facts ADD CONSTRAINT facts_kind_check
-        CHECK (kind IN ('event','preference','commitment','belief','fact','idea','state','rule','metric'));
     END $$;
   `,
 };
