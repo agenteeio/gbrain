@@ -90,10 +90,19 @@ describe('facts.kind spec migration v332', () => {
     const lockOffset = rollbackPhase1Sql.search(
       /\bLOCK\s+TABLE\s+facts\s+IN\s+SHARE\s+ROW\s+EXCLUSIVE\s+MODE\b/i,
     );
+    const accessExclusiveLockOffset = rollbackPhase1Sql.search(
+      /\bLOCK\s+TABLE\s+facts\s+IN\s+ACCESS\s+EXCLUSIVE\s+MODE\s+NOWAIT\b/i,
+    );
+    const dropConstraintOffset = rollbackPhase1Sql.search(
+      /\bALTER\s+TABLE\s+facts\s+DROP\s+CONSTRAINT\b/i,
+    );
     const factsReadOffset = rollbackPhase1Sql.search(/\bFROM\s+facts\b/i);
     const factsUpdateOffset = rollbackPhase1Sql.search(/\bUPDATE\s+facts\b/i);
 
     expect(lockOffset).toBeGreaterThanOrEqual(0);
+    // This is a structural order check, not a concurrency proof.
+    expect(accessExclusiveLockOffset).toBeGreaterThan(lockOffset);
+    expect(dropConstraintOffset).toBeGreaterThan(accessExclusiveLockOffset);
     expect(factsReadOffset).toBeGreaterThan(lockOffset);
     expect(factsUpdateOffset).toBeGreaterThan(lockOffset);
   });

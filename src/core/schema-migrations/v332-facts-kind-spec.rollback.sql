@@ -1,6 +1,11 @@
 -- Phase 1 takes SHARE ROW EXCLUSIVE on facts before its precheck. A concurrent
 -- spec-kind write either commits first and the precheck refuses atomically, or
 -- waits until phase 1 commits and is rejected by the legacy check.
+-- Before dropping the constraint, NOWAIT upgrades the lock to ACCESS EXCLUSIVE.
+-- SQLSTATE 55P03 (lock_not_available) means retry the entire phase 1 after
+-- conflicting transactions finish; phase 1 rolls back atomically. Rollback is
+-- an emergency path: run it with writers quiet (stop the dream writer and hub
+-- readers first).
 -- Run phase 1 and phase 2 as separate transactions. Execute this file with
 -- psql without a wrapping BEGIN, or run each phase in separate -c invocations.
 DO $$ BEGIN
@@ -30,6 +35,7 @@ DO $$ BEGIN
   WHERE f.id = b.fact_id
     AND f.kind = b.new_kind;
 
+  LOCK TABLE facts IN ACCESS EXCLUSIVE MODE NOWAIT;
   ALTER TABLE facts DROP CONSTRAINT IF EXISTS facts_kind_check;
   ALTER TABLE facts ADD CONSTRAINT facts_kind_check
     CHECK (kind IN ('event','preference','commitment','belief','fact','idea')) NOT VALID;

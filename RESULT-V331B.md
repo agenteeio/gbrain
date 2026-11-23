@@ -44,6 +44,7 @@ No live brain was accessed. No network, commit, or push was used.
 
 ## Round 3 — serialize rollback phase 1
 
+- Round 3 fix: NOWAIT upgrade before DROP
 - Phase 1 now locks `facts` in `SHARE ROW EXCLUSIVE` mode before its precheck, preventing concurrent spec-kind writes from slipping into the rollback window.
 - Added lock-order and trigger-injected write coverage; the PGLite fallback repeats both rollback phases on a clean fixture.
 - The requested two-file test command was blocked before test bodies by `EPERM` reading `src/core/search/private-visibility.ts` (**0 passed, 2 errors**). No access workaround was attempted, so runtime behavior remains unverified here.
