@@ -51,6 +51,14 @@ async function kindCheckValidated(): Promise<boolean> {
   return rows[0]?.convalidated ?? false;
 }
 
+async function kindCheckDefinition(): Promise<string> {
+  const rows = await engine.executeRaw<{ definition: string }>(
+    `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conname = 'facts_kind_check' AND conrelid = 'facts'::regclass`,
+  );
+  return rows[0]?.definition ?? '';
+}
+
 async function installLegacyKindCheck(): Promise<void> {
   await engine.executeRaw('ALTER TABLE facts DROP CONSTRAINT IF EXISTS facts_kind_check');
   await engine.executeRaw(
@@ -78,6 +86,18 @@ async function insertFact(kind: string, source: string, fact: string): Promise<n
 }
 
 describe('facts.kind spec migration v332', () => {
+  test('locks facts before checking or updating rollback rows', () => {
+    const lockOffset = rollbackPhase1Sql.search(
+      /\bLOCK\s+TABLE\s+facts\s+IN\s+SHARE\s+ROW\s+EXCLUSIVE\s+MODE\b/i,
+    );
+    const factsReadOffset = rollbackPhase1Sql.search(/\bFROM\s+facts\b/i);
+    const factsUpdateOffset = rollbackPhase1Sql.search(/\bUPDATE\s+facts\b/i);
+
+    expect(lockOffset).toBeGreaterThanOrEqual(0);
+    expect(factsReadOffset).toBeGreaterThan(lockOffset);
+    expect(factsUpdateOffset).toBeGreaterThan(lockOffset);
+  });
+
   test('adds the widened check without validation, then validates it in v333', async () => {
     await installLegacyKindCheck();
 
@@ -210,5 +230,93 @@ describe('facts.kind spec migration v332', () => {
     expect(await kindCheckCount()).toBe(1);
     await expect(insertFact('state', 'test:v332', 'state-rejected-after-rollback')).rejects.toThrow();
     await insertFact('idea', 'test:v332', 'legacy-kind-accepted-after-rollback');
+  });
+
+  test('does not leave a partial rollback after a trigger-injected late spec-kind write', async () => {
+    await installSpecKindCheck();
+
+    const trackedId = await insertFact('state', 'test:v332', 'tracked state for trigger rollback');
+    await engine.executeRaw(
+      `INSERT INTO facts_kind_backfill_v332 (fact_id, old_kind, new_kind)
+       VALUES ($1, 'fact', 'state')`,
+      [trackedId],
+    );
+
+    const injectedFact = 'late untracked rule for v332 rollback';
+    let phaseOneError: unknown;
+    let injectedRows: Array<{ id: number; kind: string }> = [];
+    try {
+      await engine.executeRaw(`
+        CREATE OR REPLACE FUNCTION test_v332_inject_late_untracked_rule()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.source = 'test:v332' AND NEW.fact = 'tracked state for trigger rollback' THEN
+            INSERT INTO facts (source_id, fact, kind, source)
+            VALUES ('default', '${injectedFact}', 'rule', 'test:v332');
+          END IF;
+          RETURN NEW;
+        END
+        $$
+      `);
+      await engine.executeRaw(`
+        CREATE TRIGGER test_v332_inject_late_untracked_rule
+        AFTER UPDATE OF kind ON facts
+        FOR EACH ROW EXECUTE FUNCTION test_v332_inject_late_untracked_rule()
+      `);
+
+      try {
+        await engine.executeRaw(rollbackPhase1Sql);
+      } catch (error) {
+        phaseOneError = error;
+      }
+
+      injectedRows = await engine.executeRaw<{ id: number; kind: string }>(
+        'SELECT id, kind FROM facts WHERE fact = $1 AND source = $2',
+        [injectedFact, 'test:v332'],
+      );
+    } finally {
+      await engine.executeRaw('DROP TRIGGER IF EXISTS test_v332_inject_late_untracked_rule ON facts');
+      await engine.executeRaw('DROP FUNCTION IF EXISTS test_v332_inject_late_untracked_rule()');
+      await engine.executeRaw(
+        'DELETE FROM facts WHERE fact = $1 AND source = $2',
+        [injectedFact, 'test:v332'],
+      );
+    }
+
+    const trackedRows = await engine.executeRaw<{ kind: string }>(
+      'SELECT kind FROM facts WHERE id = $1',
+      [trackedId],
+    );
+
+    if (phaseOneError !== undefined) {
+      expect(String(phaseOneError)).toContain('facts_kind_check');
+      expect(injectedRows).toHaveLength(0);
+      expect(await kindCheckDefinition()).toContain('rule');
+      expect(await kindCheckDefinition()).toContain('metric');
+      expect(await kindCheckValidated()).toBe(true);
+      expect(trackedRows).toEqual([{ kind: 'state' }]);
+      return;
+    }
+
+    // PGLite runs the trigger in phase 1's own transaction, so it cannot model
+    // a second session waiting on the table lock. Prove the injected row ran,
+    // then repeat both phases on a clean fixture to pin the normal rollback.
+    expect(injectedRows).toHaveLength(1);
+    expect(injectedRows[0]?.kind).toBe('rule');
+    expect(trackedRows).toEqual([{ kind: 'fact' }]);
+    expect(await kindCheckValidated()).toBe(false);
+
+    await installSpecKindCheck();
+    await engine.executeRaw('UPDATE facts SET kind = $1 WHERE id = $2', ['state', trackedId]);
+    await engine.executeRaw(rollbackPhase1Sql);
+    expect(await kindCheckValidated()).toBe(false);
+    await engine.executeRaw(rollbackPhase2Sql);
+    expect(await kindCheckValidated()).toBe(true);
+
+    const restored = await engine.executeRaw<{ kind: string }>(
+      'SELECT kind FROM facts WHERE id = $1',
+      [trackedId],
+    );
+    expect(restored).toEqual([{ kind: 'fact' }]);
   });
 });
