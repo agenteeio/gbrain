@@ -126,7 +126,7 @@ export function canonicalColumn(kind: FenceKind, headerCell: string): string | n
   return ALIAS_INDEX[kind].get(lookupKey(headerCell)) ?? null;
 }
 
-const FACT_KINDS: ReadonlySet<string> = new Set(['event', 'preference', 'commitment', 'belief', 'fact', 'idea']);
+const FACT_KINDS: ReadonlySet<string> = new Set(['event', 'preference', 'commitment', 'belief', 'fact', 'idea', 'state', 'rule', 'metric']);
 const VISIBILITIES: ReadonlySet<string> = new Set(['private', 'world']);
 const NOTABILITIES: ReadonlySet<string> = new Set(['high', 'medium', 'low']);
 const ATTRIBUTIONS: ReadonlySet<string> = new Set(['user', 'assistant', 'other']);

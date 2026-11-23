@@ -13,6 +13,7 @@
  *   belief      365 days — opinions decay slow but not infinite
  *   fact        365 days — most factual rows; same as belief by default
  *   idea        365 days — articulated frames/theses age like beliefs
+ *   state/rule/metric 365 days — new spec kinds retain the existing durable default
  *
  * Formula: confidence × exp(-age_days / halflife_days). Clamped to [0, 1].
  * If valid_until is set and we're past it, decay returns 0 regardless.
@@ -32,6 +33,9 @@ export const HALFLIFE_DAYS: Record<FactKind, number> = {
   belief: 365,
   fact: 365,
   idea: 365,
+  state: 365,
+  rule: 365,
+  metric: 365,
 };
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24;

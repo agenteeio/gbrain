@@ -353,6 +353,15 @@ describe('header rules', () => {
 });
 
 describe('cell rules', () => {
+  test.each(['state', 'rule', 'metric'])('preserves spec fact kind %s while normalizing another cell', kind => {
+    const r = run(facts(factsRow(1, 'Sigma spec claim', { kind, vis: 'public' })));
+    expect(classes(r)).toEqual(['enum_synonym']);
+    const [fact] = parseFactsFence(r.page.compiled_truth).facts;
+    expect(fact!.kind).toBe(kind);
+    expect(fact!.visibility).toBe('private');
+    expectRepaired(r);
+  });
+
   test('confidence_format: percent and stray inner whitespace; out of range is manual', () => {
     const r = run(facts(factsRow(1, 'Sigma two', { conf: '85%' }), factsRow(2, 'Tau two', { conf: '0. 9' }), factsRow(3, 'Upsilon two', { conf: '1.5' })));
     expect(parseFactsFence(r.page.compiled_truth).facts.map(f => f.confidence)).toEqual([0.85, 0.9]);

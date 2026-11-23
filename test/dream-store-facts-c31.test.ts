@@ -130,11 +130,12 @@ test('writes facts to the facts table without changing page text and deduplicate
   expect(second.timeline_entries).toBe(0);
   expect((await engine.getPage(slug, { sourceId: 'default' }))?.compiled_truth).toBe(page.compiled_truth);
 
-  const rows = await engine.executeRaw<{ fact: string; source: string; source_session: string | null }>(
-    'SELECT fact, source, source_session FROM facts WHERE source_id=$1 AND fact = ANY($2::text[]) ORDER BY source_session',
+  const rows = await engine.executeRaw<{ fact: string; kind: string; source: string; source_session: string | null }>(
+    'SELECT fact, kind, source, source_session FROM facts WHERE source_id=$1 AND fact = ANY($2::text[]) ORDER BY source_session',
     ['default', facts.map(fact => fact.summary)],
   );
   expect(rows).toHaveLength(2);
+  expect(rows.map(row => row.kind)).toEqual(['state', 'state']);
   expect(rows.map(row => row.source)).toEqual(['dream-cycle', 'dream-cycle']);
   expect(rows.map(row => row.source_session)).toEqual([
     `dream-cycle:${encodeURIComponent(slug)}:fact-1`,

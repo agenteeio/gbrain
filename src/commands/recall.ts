@@ -60,6 +60,9 @@ const KIND_ICON: Record<FactKind, string> = {
   belief: '💭',
   fact: '📌',
   idea: '💡',
+  rule: '📌',
+  state: '📌',
+  metric: '📌',
 };
 
 export interface ParsedFlags {

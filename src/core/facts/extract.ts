@@ -248,7 +248,7 @@ export async function getMissingConfidence(engine?: BrainEngine): Promise<number
 }
 
 export const ALL_EXTRACT_KINDS: readonly FactKind[] = [
-  'event', 'preference', 'commitment', 'belief', 'fact', 'idea',
+  'event', 'preference', 'commitment', 'belief', 'fact', 'idea', 'state', 'rule', 'metric',
 ] as const;
 
 export type FactNotability = 'high' | 'medium' | 'low';

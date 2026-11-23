@@ -90,7 +90,7 @@ export const FACTS_FENCE_END   = '<!--- gbrain:facts:end -->';
 // the fence parser has zero engine dependencies — it must run in pure-
 // markdown contexts (the chunker strip, the CI invariant check) where
 // importing engine.ts pulls a large DB-shaped transitive graph.
-export type FactKind = 'event' | 'preference' | 'commitment' | 'belief' | 'fact' | 'idea';
+export type FactKind = 'event' | 'preference' | 'commitment' | 'belief' | 'fact' | 'idea' | 'state' | 'rule' | 'metric';
 export type FactAttribution = 'user' | 'assistant' | 'other';
 const ATTRIBUTION_VALUES: ReadonlySet<string> = new Set(['user', 'assistant', 'other']);
 
@@ -102,7 +102,7 @@ export type FactVisibility = 'private' | 'world';
 export type FactNotability = 'high' | 'medium' | 'low';
 
 const KIND_VALUES: ReadonlySet<string> = new Set([
-  'event', 'preference', 'commitment', 'belief', 'fact', 'idea',
+  'event', 'preference', 'commitment', 'belief', 'fact', 'idea', 'state', 'rule', 'metric',
 ]);
 const VISIBILITY_VALUES: ReadonlySet<string> = new Set(['private', 'world']);
 const NOTABILITY_VALUES: ReadonlySet<string> = new Set(['high', 'medium', 'low']);

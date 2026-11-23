@@ -99,8 +99,8 @@ describe('parseFactsFence — canonical happy path', () => {
     });
   });
 
-  test('all six kinds parse', () => {
-    const kinds: FactKind[] = ['event', 'preference', 'commitment', 'belief', 'fact', 'idea'];
+  test('all nine kinds parse', () => {
+    const kinds: FactKind[] = ['event', 'preference', 'commitment', 'belief', 'fact', 'idea', 'state', 'rule', 'metric'];
     const body = wrapFenceBody(
       kinds.map((k, i) =>
         `| ${i + 1} | claim${i} | ${k} | 1.0 | world | medium | 2026-01-01 |  | src |  |`,

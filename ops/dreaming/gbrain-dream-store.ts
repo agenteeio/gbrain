@@ -245,7 +245,7 @@ export async function storeDreamRequest(
                 } else {
                   const inserted = await tx.insertFact({
                     fact: fact.summary,
-                    kind: 'fact',
+                    kind: 'state',
                     entity_slug: action.slug,
                     context: `Source: ${fact.source}; evidence: “${fact.quote}”`,
                     valid_from: new Date(fact.date),
