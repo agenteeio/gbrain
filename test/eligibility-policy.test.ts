@@ -55,7 +55,8 @@ describe('effective read floor (CEO-13, CEO-18)', () => {
 describe('SQL predicates', () => {
   test('a floor admits the tiers at or above it (min_trust=agent_written excludes unknown and external)', () => {
     expect(trustFloorSql('p', 'agent_written')).toBe(`p.trust_tier IN ('user_confirmed','operator_curated','tool_observed','agent_written')`);
-    expect(trustFloorSql('p', 'external_untrusted')).toBe('TRUE');
+    expect(trustFloorSql('p', 'external_untrusted')).toBe(`p.trust_tier IN ('user_confirmed','operator_curated','tool_observed','agent_written','unknown','external_untrusted')`);
+    expect(trustFloorSql('p', undefined)).toBe('TRUE');
     expect(trustFloorSql('p', undefined)).toBe('TRUE');
   });
   test('label mode leaves the search visibility clause and page filter byte-identical', () => {

@@ -27,7 +27,8 @@ const tierListSql = (tiers: readonly TrustTier[]) => tiers.map(t => `'${t}'`).jo
 export function trustFloorSql(alias: string, floor: TrustTier | undefined): string {
   if (!floor) return 'TRUE';
   const tiers = tiersAtOrAbove(floor);
-  return tiers.length === 6 ? 'TRUE' : `${alias}.trust_tier IN (${tierListSql(tiers)})`;
+  // An explicit floor always filters: timeline_entries also stores 'unsourced' (rank 0), which no floor admits.
+  return `${alias}.trust_tier IN (${tierListSql(tiers)})`;
 }
 
 const quarantined = (pageAlias: string) => `(COALESCE(${pageAlias}.frontmatter, '{}'::jsonb) ? '${QUARANTINE_KEY}')`;

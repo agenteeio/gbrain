@@ -1,3 +1,4 @@
+import { trustFloorSql } from '../src/core/eligibility/sql.ts';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -271,5 +272,17 @@ describe('timeline trust tier unsourced migration v334 and C08 backfill', () => 
       'SELECT trust_tier FROM timeline_entries WHERE id=$1', [id],
     );
     expect(row).toEqual([{ trust_tier: 'unsourced' }]);
+  });
+
+  test('an explicit min_trust floor excludes unsourced rows, no floor keeps them', async () => {
+    const pageId = await createPage('companies/c08-floor', 'company');
+    await insertTimeline(pageId, '', 'unsourced', 'floor unsourced');
+    await insertTimeline(pageId, 'src', 'external_untrusted', 'floor external');
+    const withFloor = await engine.executeRaw<{ trust_tier: string }>(
+      `SELECT t.trust_tier FROM timeline_entries t WHERE t.page_id=$1 AND ${trustFloorSql('t', 'external_untrusted')}`, [pageId]);
+    expect(withFloor.map(r => r.trust_tier)).toEqual(['external_untrusted']);
+    const noFloor = await engine.executeRaw<{ trust_tier: string }>(
+      `SELECT t.trust_tier FROM timeline_entries t WHERE t.page_id=$1 AND ${trustFloorSql('t', undefined)}`, [pageId]);
+    expect(noFloor.length).toBe(2);
   });
 });
