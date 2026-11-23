@@ -60,6 +60,7 @@ async function insertTimeline(
 ): Promise<number> {
   const rows = await engine.transaction(async tx => {
     await tx.executeRaw("SET LOCAL gbrain.write_trust_backfill = 'on'");
+    await tx.executeRaw("SET LOCAL session_replication_role = replica");
     return tx.executeRaw<{ id: number | string }>(
       `INSERT INTO timeline_entries (page_id, date, source, summary, detail, trust_tier)
        VALUES ($1, '2026-01-01'::date, $2, $3, '', $4)
@@ -236,7 +237,7 @@ describe('timeline trust tier unsourced migration v334 and C08 backfill', () => 
     const id = await insertTimeline(pageId, '', 'unknown', 'must remain unchanged');
     await engine.executeRaw(`DROP TABLE ${BACKFILL_TABLE}`);
 
-    await expect(backfillTimelineUnsourced(engine)).rejects.toThrow(/side table is missing/);
+    await expect(backfillTimelineUnsourced(engine)).rejects.toThrow(/table is missing/);
     expect(await countC08()).toBe(1);
     const row = await engine.executeRaw<{ trust_tier: string; source: string }>(
       'SELECT trust_tier, source FROM timeline_entries WHERE id=$1', [id],

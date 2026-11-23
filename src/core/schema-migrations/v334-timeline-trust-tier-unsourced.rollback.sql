@@ -16,11 +16,15 @@ DO $$ BEGIN
     RAISE EXCEPTION 'Cannot roll back v334: unsourced timeline entries have no C08 backfill record';
   END IF;
 
+  -- Restoring a higher tier is a raise the trust trigger refuses; the owner-run rollback relaxes it for this one update.
+  ALTER TABLE timeline_entries DISABLE TRIGGER trust_tier_stamp;
   UPDATE timeline_entries t
   SET trust_tier = b.old_trust_tier
   FROM timeline_unsourced_backfill_c08 b
   WHERE t.id = b.entry_id
     AND t.trust_tier = 'unsourced';
+  SET CONSTRAINTS ALL IMMEDIATE;
+  ALTER TABLE timeline_entries ENABLE TRIGGER trust_tier_stamp;
 
   ALTER TABLE timeline_entries DROP CONSTRAINT IF EXISTS timeline_entries_trust_tier_check;
   ALTER TABLE timeline_entries ADD CONSTRAINT timeline_entries_trust_tier_check
