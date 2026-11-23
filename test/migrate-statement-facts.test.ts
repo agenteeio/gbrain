@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:f
 import { join } from 'node:path';
 import { PGLiteEngine } from '../src/core/pglite-engine.ts';
 import type { Page } from '../src/core/types.ts';
-import { parsePageIds, runMigrateStatementFacts, type MigrationDependencies } from '../ops/wp-e2/migrate_statement_facts.ts';
+import { parsePageIds, parsePageKinds, runMigrateStatementFacts, type MigrationDependencies } from '../ops/wp-e2/migrate_statement_facts.ts';
 
 const DEFAULT_SOURCE = 'default';
 const ARCHIVE_SOURCE = 'archive';
@@ -92,17 +92,32 @@ async function seedStatementPage(options: {
 
 function run(
   pages: Page | Page[],
-  options: { apply?: boolean; backupDir?: string; limit?: number; slug?: string } = {},
+  options: {
+    apply?: boolean;
+    backupDir?: string;
+    limit?: number;
+    slug?: string;
+    kind?: string | null;
+    beforeSupersededReadback?: MigrationDependencies['beforeSupersededReadback'];
+  } = {},
   beforeReadback?: MigrationDependencies['beforeReadback'],
 ) {
   const list = Array.isArray(pages) ? pages : [pages];
+  const kinds = new Map<number, string>();
+  if (options.kind !== null) {
+    for (const page of list) kinds.set(Number(page.id), options.kind ?? 'state');
+  }
+  const dependencies: MigrationDependencies = {};
+  if (beforeReadback) dependencies.beforeReadback = beforeReadback;
+  if (options.beforeSupersededReadback) dependencies.beforeSupersededReadback = options.beforeSupersededReadback;
   return runMigrateStatementFacts(engine, {
     apply: options.apply ?? false,
     pageIds: list.map(page => Number(page.id)),
+    kinds,
     backupDir: options.backupDir ?? join(testRoot, 'backup'),
     ...(options.limit !== undefined ? { limit: options.limit } : {}),
     ...(options.slug !== undefined ? { slug: options.slug } : {}),
-  }, beforeReadback ? { beforeReadback } : undefined);
+  }, Object.keys(dependencies).length > 0 ? dependencies : undefined);
 }
 
 function filesIn(directory: string): string[] {
@@ -127,9 +142,13 @@ async function factRows(sourceSession?: string) {
     source_session: string;
     source_page_id: number | null;
     superseded_by: number | null;
+    valid_until: string | null;
+    expired_at: string | null;
   }>(
     `SELECT id, source_id, entity_slug, kind, fact, context,
             to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_from,
+            to_char(valid_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_until,
+            to_char(expired_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS expired_at,
             source, source_session, source_page_id, superseded_by
        FROM facts ${sourceSession === undefined ? '' : 'WHERE source_session=$1'} ORDER BY id`,
     sourceSession === undefined ? [] : [sourceSession],
@@ -239,6 +258,10 @@ test('sets superseded_by for replacement chains by uuid, slug, and fingerprint',
     suffix: 'replace-4',
     replaces: ['fingerprint-replace-3', 'outside-the-run'],
   });
+  await engine.executeRaw(
+    "UPDATE pages SET created_at=TIMESTAMPTZ '2000-01-01 00:00:00+00' WHERE source_id=$1 AND id=$2",
+    [DEFAULT_SOURCE, Number(first.page.id)],
+  );
   const dryRun = await run([first.page, second.page, third.page, fourth.page]);
   expect(dryRun).toMatchObject({
     pages_migrated: 4,
@@ -262,6 +285,128 @@ test('sets superseded_by for replacement chains by uuid, slug, and fingerprint',
   expect(facts[1]?.superseded_by).toBe(facts[2]?.id);
   expect(facts[2]?.superseded_by).toBe(facts[3]?.id);
   expect(facts[3]?.superseded_by).toBeNull();
+  expect(Date.parse(facts[0]!.valid_from)).toBeLessThan(Date.parse(facts[1]!.valid_from));
+  expect(facts[0]?.valid_until).toBe(facts[1]?.valid_from);
+  for (const [index, successorIndex] of [[0, 1], [1, 2], [2, 3]] as const) {
+    expect(facts[index]?.expired_at).not.toBeNull();
+    expect(facts[index]?.valid_until).not.toBeNull();
+    if (index === 0) {
+      expect(Date.parse(facts[index]!.valid_until!)).toBeLessThanOrEqual(Date.parse(facts[successorIndex]!.valid_from));
+    } else {
+      expect(Date.parse(facts[index]!.valid_until!)).toBeGreaterThanOrEqual(Date.parse(facts[index]!.valid_from));
+    }
+  }
+});
+
+test('repairs a pre-linked supersession that is still open on a re-run', async () => {
+  const target = await seedStatementPage({ suffix: 'prelinked-open-target' });
+  const replacing = await seedStatementPage({ suffix: 'prelinked-open-replacer', replaces: [target.uuid] });
+  await run([target.page, replacing.page], { apply: true });
+  const targetFact = await factFor(target);
+  const replacingFact = await factFor(replacing);
+  expect(targetFact?.superseded_by).toBe(replacingFact?.id);
+
+  await engine.executeRaw('UPDATE facts SET expired_at=NULL, valid_until=NULL WHERE id=$1', [targetFact!.id]);
+  const repaired = await run([target.page, replacing.page], { apply: true });
+  const repairedFact = await factFor(target);
+
+  expect(repaired.failures).toBe(0);
+  expect(repairedFact?.superseded_by).toBe(replacingFact?.id);
+  expect(repairedFact?.expired_at).not.toBeNull();
+  expect(repairedFact?.valid_until).not.toBeNull();
+});
+
+test('rolls back a supersession when its expiry read-back does not match', async () => {
+  const target = await seedStatementPage({ suffix: 'superseded-readback-target' });
+  const replacing = await seedStatementPage({ suffix: 'superseded-readback-replacer', replaces: [target.uuid] });
+  await run(target.page, { apply: true });
+  await run(replacing.page, { apply: true });
+  const targetFact = await factFor(target);
+  const replacingFact = await factFor(replacing);
+  await engine.executeRaw(
+    'UPDATE facts SET superseded_by=NULL, expired_at=NULL, valid_until=NULL WHERE id=$1',
+    [targetFact!.id],
+  );
+
+  const result = await run([target.page, replacing.page], {
+    apply: true,
+    beforeSupersededReadback: async (transactionEngine, context) => {
+      if (context.targetFactId === targetFact!.id) {
+        await transactionEngine.executeRaw('UPDATE facts SET valid_until=NULL WHERE id=$1', [context.targetFactId]);
+      }
+    },
+  });
+
+  expect(result.failure_details).toContainEqual({ slug: target.page.slug, error: 'superseded_by_readback_mismatch' });
+  expect((await factFor(target))).toMatchObject({ superseded_by: null, expired_at: null, valid_until: null });
+  expect(replacingFact?.superseded_by).toBeNull();
+});
+
+test('rejects mutual replacement cycles with the same dry-run and apply failures', async () => {
+  const firstId = crypto.randomUUID();
+  const secondId = crypto.randomUUID();
+  const first = await seedStatementPage({ suffix: 'mutual-cycle-a', id: firstId, replaces: [secondId] });
+  const second = await seedStatementPage({ suffix: 'mutual-cycle-b', id: secondId, replaces: [firstId] });
+
+  const dryRun = await run([first.page, second.page]);
+  const applied = await run([first.page, second.page], { apply: true });
+
+  expect(dryRun.failure_details).toEqual([
+    { slug: second.page.slug, error: 'superseded_cycle' },
+    { slug: first.page.slug, error: 'superseded_cycle' },
+  ]);
+  expect(applied.failure_details).toEqual(dryRun.failure_details);
+  expect((await factFor(first))?.superseded_by).toBeNull();
+  expect((await factFor(second))?.superseded_by).toBeNull();
+});
+
+test('rejects three-page replacement cycles', async () => {
+  const firstId = crypto.randomUUID();
+  const secondId = crypto.randomUUID();
+  const thirdId = crypto.randomUUID();
+  const first = await seedStatementPage({ suffix: 'three-cycle-a', id: firstId, replaces: [thirdId] });
+  const second = await seedStatementPage({ suffix: 'three-cycle-b', id: secondId, replaces: [firstId] });
+  const third = await seedStatementPage({ suffix: 'three-cycle-c', id: thirdId, replaces: [secondId] });
+
+  const result = await run([first.page, second.page, third.page], { apply: true });
+
+  expect(result.failure_details).toHaveLength(3);
+  expect(result.failure_details.every(item => item.error === 'superseded_cycle')).toBe(true);
+  expect((await Promise.all([first, second, third].map(factFor))).every(fact => fact?.superseded_by === null)).toBe(true);
+});
+
+test('rejects a cycle closed by an existing successor chain and applies independent links', async () => {
+  const first = await seedStatementPage({ suffix: 'stored-cycle-a' });
+  const second = await seedStatementPage({ suffix: 'stored-cycle-b', replaces: [first.uuid] });
+  const bridge = await seedStatementPage({ suffix: 'stored-cycle-bridge' });
+  const independentOld = await seedStatementPage({ suffix: 'stored-cycle-independent-old' });
+  const independentNew = await seedStatementPage({ suffix: 'stored-cycle-independent-new', replaces: [independentOld.uuid] });
+  for (const fixture of [first, second, bridge, independentOld, independentNew]) {
+    await run(fixture.page, { apply: true });
+  }
+  const [firstFact, secondFact, bridgeFact, oldFact, newFact] = await Promise.all(
+    [first, second, bridge, independentOld, independentNew].map(factFor),
+  );
+  await engine.executeRaw('UPDATE facts SET superseded_by=$2 WHERE id=$1', [secondFact!.id, bridgeFact!.id]);
+  await engine.executeRaw('UPDATE facts SET superseded_by=$2 WHERE id=$1', [bridgeFact!.id, firstFact!.id]);
+
+  const result = await run([first.page, second.page, bridge.page, independentOld.page, independentNew.page], { apply: true });
+
+  expect(result.failure_details).toEqual([{ slug: first.page.slug, error: 'superseded_cycle' }]);
+  expect(result.superseded_links).toBe(1);
+  expect((await factFor(first))?.superseded_by).toBeNull();
+  expect((await factFor(independentOld))?.superseded_by).toBe(newFact?.id);
+  expect(oldFact?.superseded_by).toBeNull();
+});
+
+test('rejects a self replacement cycle', async () => {
+  const id = crypto.randomUUID();
+  const self = await seedStatementPage({ suffix: 'self-cycle', id, replaces: [id] });
+
+  const result = await run(self.page, { apply: true });
+
+  expect(result.failure_details).toEqual([{ slug: self.page.slug, error: 'superseded_cycle' }]);
+  expect((await factFor(self))?.superseded_by).toBeNull();
 });
 
 test('reuses only an identical archive page with the same slug', async () => {
@@ -400,6 +545,61 @@ test('reports missing company pages, non-stated facts, and missing statements', 
 test('parsePageIds reads the WP-E2 id and slug inventory shape', () => {
   expect(parsePageIds('[{"id":"117463","slug":"facts/a"},{"id":124254,"slug":"facts/b"}]')).toEqual([117463, 124254]);
   expect(parsePageIds('12\n13\n12\n')).toEqual([12, 13]);
+});
+
+test('parsePageKinds reads the real WP-E2 per-page kinds and rejects invalid kinds', () => {
+  const contents = readFileSync(join(import.meta.dir, '../WP-E2/pages-36.json'), 'utf8');
+  const kinds = parsePageKinds(contents);
+
+  expect(kinds.size).toBe(36);
+  expect(kinds.get(112721)).toBe('rule');
+  expect([...kinds.values()].filter(kind => kind === 'state')).toHaveLength(35);
+  expect(parsePageKinds('[117463,124254]')).toEqual(new Map());
+  expect(() => parsePageKinds('[{"id":1,"kind":"unknown"}]')).toThrow('invalid_pages_file_kind');
+});
+
+test('refuses pages without a kind in dry-run and apply without writes or backups', async () => {
+  const data = await seedStatementPage({ suffix: 'missing-kind' });
+  const backupDir = join(testRoot, 'missing-kind-backup');
+  const dryRun = await run(data.page, { kind: null });
+  const applied = await run(data.page, { apply: true, backupDir, kind: null });
+
+  expect(dryRun.failure_details).toEqual([{ slug: data.page.slug, error: 'missing_kind' }]);
+  expect(applied.failure_details).toEqual(dryRun.failure_details);
+  expect(await factFor(data)).toBeNull();
+  expect(await engine.getPage(data.page.slug, { sourceId: ARCHIVE_SOURCE })).toBeNull();
+  expect((await engine.getPage(data.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true }))?.deleted_at).toBeNull();
+  expect(filesIn(backupDir)).toEqual([]);
+});
+
+test('stores per-page kinds and validates them on read-back and existing rows', async () => {
+  const stored = await seedStatementPage({ suffix: 'kind-rule-stored' });
+  const storedResult = await run(stored.page, { apply: true, kind: 'rule' });
+  expect(storedResult.failures).toBe(0);
+  expect((await factFor(stored))?.kind).toBe('rule');
+
+  const readback = await seedStatementPage({ suffix: 'kind-rule-readback' });
+  const readbackResult = await run(readback.page, { apply: true, kind: 'rule' }, async (transactionEngine, context) => {
+    await transactionEngine.executeRaw('UPDATE facts SET kind=$2 WHERE id=$1', [context.factId, 'state']);
+  });
+  expect(readbackResult.failure_details).toEqual([{ slug: readback.page.slug, error: 'fact_readback_mismatch' }]);
+  expect(await factFor(readback)).toBeNull();
+  expect(await engine.getPage(readback.page.slug, { sourceId: ARCHIVE_SOURCE })).toBeNull();
+
+  const existing = await seedStatementPage({ suffix: 'kind-rule-existing' });
+  await engine.insertFact({
+    fact: existing.statement,
+    kind: 'state',
+    entity_slug: existing.companySlug,
+    context: `Migrated client fact ${existing.page.slug}; source: ${existing.sourceSlug}; evidence: "${existing.quote}"`,
+    valid_from: new Date(`${await createdDate(Number(existing.page.id))}T00:00:00.000Z`),
+    source: 'client-fact-migration',
+    source_session: `client-fact-statement:${existing.uuid}`,
+    embedding: null,
+  }, { source_id: DEFAULT_SOURCE });
+  const existingResult = await run(existing.page, { kind: 'rule' });
+  expect(existingResult.failure_details).toEqual([{ slug: existing.page.slug, error: 'fact_idempotency_conflict' }]);
+  expect(existingResult.pages_migrated).toBe(0);
 });
 
 test('counts replacement targets outside the selected page set as unresolved', async () => {

@@ -1,146 +1,182 @@
 [
  {
   "id": 112721,
-  "slug": "facts/kitarino/21de7ad5-af7b-5194-a593-60c57652b988"
+  "slug": "facts/kitarino/21de7ad5-af7b-5194-a593-60c57652b988",
+  "kind": "rule"
  },
  {
   "id": 112722,
-  "slug": "facts/kitarino/c13c6bd1-2880-5da8-a771-ae66a08370ae"
+  "slug": "facts/kitarino/c13c6bd1-2880-5da8-a771-ae66a08370ae",
+  "kind": "state"
  },
  {
   "id": 114826,
-  "slug": "facts/buerklin/36edb8a0-9142-5c1f-ad3c-139acaf639cd"
+  "slug": "facts/buerklin/36edb8a0-9142-5c1f-ad3c-139acaf639cd",
+  "kind": "state"
  },
  {
   "id": 114827,
-  "slug": "facts/buerklin/c274a8a0-856f-528d-a827-dc1bc6fc2ad8"
+  "slug": "facts/buerklin/c274a8a0-856f-528d-a827-dc1bc6fc2ad8",
+  "kind": "state"
  },
  {
   "id": 117463,
-  "slug": "facts/buerklin/2878af6c-9a22-5eb6-aa7e-0a678f6e9bad"
+  "slug": "facts/buerklin/2878af6c-9a22-5eb6-aa7e-0a678f6e9bad",
+  "kind": "state"
  },
  {
   "id": 117465,
-  "slug": "facts/kitarino/db077372-bcb3-5f53-aa17-975df5ae0a1c"
+  "slug": "facts/kitarino/db077372-bcb3-5f53-aa17-975df5ae0a1c",
+  "kind": "state"
  },
  {
   "id": 117466,
-  "slug": "facts/kitarino/bf1ba1c8-68f3-5043-a932-1099e5f909ae"
+  "slug": "facts/kitarino/bf1ba1c8-68f3-5043-a932-1099e5f909ae",
+  "kind": "state"
  },
  {
   "id": 118888,
-  "slug": "facts/buerklin/d76e8146-3d4c-5244-a25a-19162275885e"
+  "slug": "facts/buerklin/d76e8146-3d4c-5244-a25a-19162275885e",
+  "kind": "state"
  },
  {
   "id": 118890,
-  "slug": "facts/kitarino/5e4b39ab-e213-5b6f-a5ef-83c3cff7673b"
+  "slug": "facts/kitarino/5e4b39ab-e213-5b6f-a5ef-83c3cff7673b",
+  "kind": "state"
  },
  {
   "id": 118891,
-  "slug": "facts/kitarino/a1010928-571f-5387-a276-e7aec85d5dc4"
+  "slug": "facts/kitarino/a1010928-571f-5387-a276-e7aec85d5dc4",
+  "kind": "state"
  },
  {
   "id": 120190,
-  "slug": "facts/buerklin/368df495-ef17-595f-a2ca-95aaa7c8e58b"
+  "slug": "facts/buerklin/368df495-ef17-595f-a2ca-95aaa7c8e58b",
+  "kind": "state"
  },
  {
   "id": 120192,
-  "slug": "facts/sale-up/3ff8bb9c-968a-5a22-af32-7ded4de0701e"
+  "slug": "facts/sale-up/3ff8bb9c-968a-5a22-af32-7ded4de0701e",
+  "kind": "state"
  },
  {
   "id": 120193,
-  "slug": "facts/sale-up/6869d5df-023f-561f-a1a4-ec6f1b136ef8"
+  "slug": "facts/sale-up/6869d5df-023f-561f-a1a4-ec6f1b136ef8",
+  "kind": "state"
  },
  {
   "id": 120194,
-  "slug": "facts/sale-up/b5299ad2-c0fc-5b52-a241-c13445ac2368"
+  "slug": "facts/sale-up/b5299ad2-c0fc-5b52-a241-c13445ac2368",
+  "kind": "state"
  },
  {
   "id": 120195,
-  "slug": "facts/sale-up/2231974b-de13-5941-a619-99e52dbbe060"
+  "slug": "facts/sale-up/2231974b-de13-5941-a619-99e52dbbe060",
+  "kind": "state"
  },
  {
   "id": 121908,
-  "slug": "facts/sale-up/b50d6bf9-563d-5eb1-a077-089279cac711"
+  "slug": "facts/sale-up/b50d6bf9-563d-5eb1-a077-089279cac711",
+  "kind": "state"
  },
  {
   "id": 121909,
-  "slug": "facts/sale-up/9b19e90c-002d-59a7-ae5d-c3f295f8f85b"
+  "slug": "facts/sale-up/9b19e90c-002d-59a7-ae5d-c3f295f8f85b",
+  "kind": "state"
  },
  {
   "id": 121910,
-  "slug": "facts/sale-up/d7b33028-2f03-5ac7-a72d-96d4e0cce4a4"
+  "slug": "facts/sale-up/d7b33028-2f03-5ac7-a72d-96d4e0cce4a4",
+  "kind": "state"
  },
  {
   "id": 123378,
-  "slug": "facts/glavista/ad9b727c-8014-50ad-a81f-4d5813416b59"
+  "slug": "facts/glavista/ad9b727c-8014-50ad-a81f-4d5813416b59",
+  "kind": "state"
  },
  {
   "id": 123379,
-  "slug": "facts/glavista/0056ca1a-80f5-5be3-af9b-eb0cf2688e94"
+  "slug": "facts/glavista/0056ca1a-80f5-5be3-af9b-eb0cf2688e94",
+  "kind": "state"
  },
  {
   "id": 123380,
-  "slug": "facts/glavista/d2975b99-1332-5c65-a273-05cacd2303a7"
+  "slug": "facts/glavista/d2975b99-1332-5c65-a273-05cacd2303a7",
+  "kind": "state"
  },
  {
   "id": 123381,
-  "slug": "facts/glavista/6017d170-9f30-5509-ad87-4e047fa4c1d2"
+  "slug": "facts/glavista/6017d170-9f30-5509-ad87-4e047fa4c1d2",
+  "kind": "state"
  },
  {
   "id": 124251,
-  "slug": "facts/kitarino/45cd541f-ceb1-561f-ab5f-27134f0d1548"
+  "slug": "facts/kitarino/45cd541f-ceb1-561f-ab5f-27134f0d1548",
+  "kind": "state"
  },
  {
   "id": 124252,
-  "slug": "facts/buerklin/68ecb1a4-d6e3-5a5f-ab27-c2c35c1a5c62"
+  "slug": "facts/buerklin/68ecb1a4-d6e3-5a5f-ab27-c2c35c1a5c62",
+  "kind": "state"
  },
  {
   "id": 124253,
-  "slug": "facts/buerklin/58bd289e-ffde-56ad-ab90-2672ff566e2d"
+  "slug": "facts/buerklin/58bd289e-ffde-56ad-ab90-2672ff566e2d",
+  "kind": "state"
  },
  {
   "id": 124254,
-  "slug": "facts/buerklin/28a3510c-7f55-5044-aaf7-f0bf40f5f6c0"
+  "slug": "facts/buerklin/28a3510c-7f55-5044-aaf7-f0bf40f5f6c0",
+  "kind": "state"
  },
  {
   "id": 124255,
-  "slug": "facts/buerklin/f8ba5745-7d80-5417-a7be-3f25069bd0c6"
+  "slug": "facts/buerklin/f8ba5745-7d80-5417-a7be-3f25069bd0c6",
+  "kind": "state"
  },
  {
   "id": 124258,
-  "slug": "facts/kitarino/158a7020-0316-50a3-a9fb-097029009437"
+  "slug": "facts/kitarino/158a7020-0316-50a3-a9fb-097029009437",
+  "kind": "state"
  },
  {
   "id": 124260,
-  "slug": "facts/buerklin/474b9e79-5342-5c09-afc0-e93d7eee965a"
+  "slug": "facts/buerklin/474b9e79-5342-5c09-afc0-e93d7eee965a",
+  "kind": "state"
  },
  {
   "id": 124261,
-  "slug": "facts/buerklin/4181beec-3f52-5f5d-adf7-a5c46ff71503"
+  "slug": "facts/buerklin/4181beec-3f52-5f5d-adf7-a5c46ff71503",
+  "kind": "state"
  },
  {
   "id": 124263,
-  "slug": "facts/buerklin/ffbf9a73-e39e-53d2-aa03-e36769bb81b2"
+  "slug": "facts/buerklin/ffbf9a73-e39e-53d2-aa03-e36769bb81b2",
+  "kind": "state"
  },
  {
   "id": 124264,
-  "slug": "facts/buerklin/9ea07cce-23a1-510f-ad74-44cce78dd23a"
+  "slug": "facts/buerklin/9ea07cce-23a1-510f-ad74-44cce78dd23a",
+  "kind": "state"
  },
  {
   "id": 124266,
-  "slug": "facts/buerklin/4a5d7bdb-59fd-570c-a943-8cd5d142f802"
+  "slug": "facts/buerklin/4a5d7bdb-59fd-570c-a943-8cd5d142f802",
+  "kind": "state"
  },
  {
   "id": 124267,
-  "slug": "facts/buerklin/a5899a23-2315-5224-a47e-c25e9aa07c9d"
+  "slug": "facts/buerklin/a5899a23-2315-5224-a47e-c25e9aa07c9d",
+  "kind": "state"
  },
  {
   "id": 124268,
-  "slug": "facts/buerklin/47d508fd-6660-56ed-a828-dc72a26c80d5"
+  "slug": "facts/buerklin/47d508fd-6660-56ed-a828-dc72a26c80d5",
+  "kind": "state"
  },
  {
   "id": 124270,
-  "slug": "facts/kitarino/27986619-ceb4-5e47-ac7f-3bf0a602e3d8"
+  "slug": "facts/kitarino/27986619-ceb4-5e47-ac7f-3bf0a602e3d8",
+  "kind": "state"
  }
 ]

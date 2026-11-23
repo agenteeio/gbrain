@@ -7,6 +7,7 @@ import type { Page, PageInput } from '../../src/core/types.ts';
 export interface RunOptions {
   apply: boolean;
   pageIds: number[];
+  kinds: Map<number, string>;
   slug?: string;
   limit?: number;
   backupDir?: string;
@@ -27,6 +28,7 @@ interface PageIdentity {
 
 interface StatementPageData {
   page: Page;
+  kind: string;
   pageUuid: string;
   companySlug: string;
   client: string;
@@ -50,6 +52,8 @@ interface FactRow {
   fact: string;
   context: string;
   valid_from: string;
+  valid_until: string | null;
+  expired_at: string | null;
   source: string;
   source_session: string;
   source_page_id: number | null;
@@ -66,6 +70,8 @@ export interface MigrationDependencies {
   backupFileSystem?: BackupFileSystem;
   /** Test seam for making the in-transaction read-back fail. */
   beforeReadback?: (engine: BrainEngine, context: { archiveSlug: string; factId: number }) => Promise<void>;
+  /** Test seam for making a supersession validity read-back fail. */
+  beforeSupersededReadback?: (engine: BrainEngine, context: { targetFactId: number; replacingFactId: number }) => Promise<void>;
 }
 
 export interface MigrationResult {
@@ -99,6 +105,7 @@ const ARCHIVE_SOURCE = 'archive';
 const REQUIRED_FACT_COLUMN = 'source_page_id';
 const FACT_SOURCE = 'client-fact-migration';
 const DEFAULT_BACKUP_DIR = 'agents/CTO/state/gbrain-wp-e2-backup-2311';
+const FACT_KINDS = new Set(['event', 'preference', 'commitment', 'belief', 'fact', 'idea', 'state', 'rule', 'metric']);
 const DREAM_PAGE_PRIVACY_PATTERN = /\bjhc\b|jhc-makler|jhc-service|\bCASE-\d{4}-\d{4}\b|\bD-N-[A-Z0-9-]+\b|\bMED-DE-[A-Z0-9-]+\b|\bpatient\w*\b|\bdiagnos\w*\b|medical record|gesundheitsdaten|krankengeschichte|\bversicherungsnehmer\w*\b|\bversicherte[rsn]?\b|\b(?:brustkrebs|krebserkrank\w*|behandlung\w*|erkrankung\w*|krankheit\w*|arztbericht\w*|befund\w*|therapie\w*|schadenfall\w*|schadensfall\w*|schadennummer\w*|schadensnummer\w*)\b/i;
 
 class ReadbackMismatch extends Error {}
@@ -197,7 +204,7 @@ function optionalText(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
 }
 
-function extractStatementPage(page: Page, createdDate: string): StatementPageData {
+function extractStatementPage(page: Page, createdDate: string, kind: string): StatementPageData {
   const frontmatter = page.frontmatter ?? {};
   const pageUuid = requireNonEmptyString(frontmatter.id, 'page_id');
   const companySlug = requireNonEmptyString(frontmatter.company_page, 'company_page');
@@ -224,6 +231,7 @@ function extractStatementPage(page: Page, createdDate: string): StatementPageDat
   const fingerprint = optionalSlug(frontmatter.statement_fingerprint) ?? undefined;
   return {
     page,
+    kind,
     pageUuid,
     companySlug,
     client,
@@ -324,6 +332,8 @@ async function findFactBySession(engine: BrainEngine, sourceSession: string): Pr
   const rows = await engine.executeRaw<FactRow>(
     `SELECT id, source_id, entity_slug, kind, fact, context,
             to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_from,
+            to_char(valid_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_until,
+            to_char(expired_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS expired_at,
             source, source_session, source_page_id, superseded_by
        FROM facts
       WHERE source_id=$1 AND source_session=$2
@@ -342,7 +352,7 @@ function assertExistingFactMatches(row: FactRow, data: StatementPageData): void 
   if (
     row.source_id !== DEFAULT_SOURCE
     || row.entity_slug !== data.companySlug
-    || row.kind !== 'state'
+    || row.kind !== data.kind
     || row.fact !== data.statement
     || row.valid_from !== expectedValidFrom(data)
     || row.source !== FACT_SOURCE
@@ -375,6 +385,8 @@ async function readFactById(engine: BrainEngine, id: number): Promise<FactRow | 
   const rows = await engine.executeRaw<FactRow>(
     `SELECT id, source_id, entity_slug, kind, fact, context,
             to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_from,
+            to_char(valid_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_until,
+            to_char(expired_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS expired_at,
             source, source_session, source_page_id, superseded_by
        FROM facts WHERE id=$1 AND source_id=$2`,
     [id, DEFAULT_SOURCE],
@@ -403,7 +415,7 @@ async function ensureFact(
   }
   const inserted = await engine.insertFact({
     fact: data.statement,
-    kind: 'state',
+    kind: data.kind,
     entity_slug: data.companySlug,
     context: data.context,
     valid_from: new Date(`${data.createdDate}T00:00:00.000Z`),
@@ -418,7 +430,7 @@ function matchesFactRow(row: FactRow, data: StatementPageData, archiveId: number
   return row.id > 0
     && row.source_id === DEFAULT_SOURCE
     && row.entity_slug === data.companySlug
-    && row.kind === 'state'
+    && row.kind === data.kind
     && row.fact === data.statement
     && row.valid_from === expectedValidFrom(data)
     && row.source === FACT_SOURCE
@@ -459,7 +471,7 @@ async function processPage(
     if (isDreamPagePrivacySensitive(current, current)) return { privacySkipped: true as const };
     if (!isStatementFactPage(current)) throw new Error('not_a_client_fact_page');
     const currentDate = await readCreatedDate(transactionEngine, Number(current.id));
-    const currentData = extractStatementPage(current, currentDate);
+    const currentData = extractStatementPage(current, currentDate, data.kind);
     if (
       currentData.pageUuid !== data.pageUuid
       || currentData.statement !== data.statement
@@ -512,6 +524,30 @@ interface Candidate {
   factId: number | null;
 }
 
+interface ProposedReplacement {
+  targetPageId: number;
+  replacingPageId: number;
+  targetFactId: number | null;
+  replacingFactId: number | null;
+  targetNode: string;
+  replacingNode: string;
+  targetSlug: string;
+}
+
+function factNode(factId: number): string {
+  return `fact:${factId}`;
+}
+
+function pageNode(pageId: number): string {
+  return `page:${pageId}`;
+}
+
+function nodeFactId(node: string): number | null {
+  if (!node.startsWith('fact:')) return null;
+  const id = Number(node.slice('fact:'.length));
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 function addCandidateTokens(tokenMap: Map<string, Set<number>>, candidate: Candidate): void {
   const tokens = [candidate.data.pageUuid, candidate.data.page.slug, candidate.data.fingerprint]
     .filter((value): value is string => typeof value === 'string' && value.length > 0);
@@ -522,29 +558,98 @@ function addCandidateTokens(tokenMap: Map<string, Set<number>>, candidate: Candi
   }
 }
 
-async function setSupersededBy(engine: BrainEngine, targetId: number, replacingId: number): Promise<void> {
+async function setSupersededBy(
+  engine: BrainEngine,
+  targetId: number,
+  replacingId: number,
+  dependencies: MigrationDependencies,
+): Promise<void> {
   await engine.transaction(async transactionEngine => {
-    const rows = await transactionEngine.executeRaw<{ superseded_by: number | null }>(
-      'SELECT superseded_by FROM facts WHERE id=$1 AND source_id=$2 FOR UPDATE',
+    const rows = await transactionEngine.executeRaw<{
+      superseded_by: number | null;
+      valid_from: string;
+      expired_at: string | null;
+    }>(
+      `SELECT superseded_by,
+              to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_from,
+              to_char(expired_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS expired_at
+         FROM facts WHERE id=$1 AND source_id=$2 FOR UPDATE`,
       [targetId, DEFAULT_SOURCE],
     );
     if (!rows[0]) throw new Error('superseded_target_missing');
     const current = rows[0].superseded_by === null ? null : Number(rows[0].superseded_by);
     if (current !== null && current !== replacingId) throw new Error('superseded_by_conflict');
-    if (current === null) {
-      await transactionEngine.executeRaw(
-        'UPDATE facts SET superseded_by=$2 WHERE id=$1 AND source_id=$3',
-        [targetId, replacingId, DEFAULT_SOURCE],
-      );
-    }
-    const readback = await transactionEngine.executeRaw<{ superseded_by: number | null }>(
-      'SELECT superseded_by FROM facts WHERE id=$1 AND source_id=$2',
-      [targetId, DEFAULT_SOURCE],
+    const replacingRows = await transactionEngine.executeRaw<{ valid_from: string }>(
+      `SELECT to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_from
+         FROM facts WHERE id=$1 AND source_id=$2`,
+      [replacingId, DEFAULT_SOURCE],
     );
-    if (!readback[0] || Number(readback[0].superseded_by) !== replacingId) {
-      throw new ReadbackMismatch('superseded_by_readback_mismatch');
+    if (!replacingRows[0]?.valid_from) throw new Error('superseded_replacer_missing');
+    const replacingValidFrom = new Date(replacingRows[0].valid_from);
+    if (rows[0].expired_at === null) {
+      await transactionEngine.expireFact(targetId, {
+        supersededBy: replacingId,
+        successorFrom: replacingValidFrom,
+      });
     }
+    await dependencies.beforeSupersededReadback?.(transactionEngine, {
+      targetFactId: targetId,
+      replacingFactId: replacingId,
+    });
+    await verifySupersededReadback(transactionEngine, targetId, replacingId, replacingRows[0].valid_from);
   });
+}
+
+async function readFactSuccessor(engine: BrainEngine, factId: number): Promise<number | null> {
+  const rows = await engine.executeRaw<{ superseded_by: number | null }>(
+    'SELECT superseded_by FROM facts WHERE id=$1 AND source_id=$2',
+    [factId, DEFAULT_SOURCE],
+  );
+  if (!rows[0] || rows[0].superseded_by === null) return null;
+  return Number(rows[0].superseded_by);
+}
+
+async function verifySupersededReadback(
+  engine: BrainEngine,
+  targetId: number,
+  replacingId: number,
+  replacingValidFrom: string,
+): Promise<void> {
+  const readback = await engine.executeRaw<{
+    superseded_by: number | null;
+    valid_from: string;
+    valid_until: string | null;
+    expired_at: string | null;
+  }>(
+    `SELECT superseded_by,
+            to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_from,
+            to_char(valid_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_until,
+            to_char(expired_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS expired_at
+       FROM facts WHERE id=$1 AND source_id=$2`,
+    [targetId, DEFAULT_SOURCE],
+  );
+  const row = readback[0];
+  const validUntilTime = row?.valid_until === null || row?.valid_until === undefined ? NaN : Date.parse(row.valid_until);
+  const replacingTime = Date.parse(replacingValidFrom);
+  const rowValidFromTime = row ? Date.parse(row.valid_from) : NaN;
+  const validUntilIsAtOrAfterStart = validUntilTime >= rowValidFromTime;
+  const replacingStartsAfterTarget = replacingTime > rowValidFromTime;
+  const validUntilMatchesNormalExpiry = replacingStartsAfterTarget && validUntilTime <= replacingTime;
+  const validUntilMatchesClampedExpiry = replacingTime <= rowValidFromTime && validUntilTime <= Date.now() + 60_000;
+  if (
+    !row
+    || row.superseded_by === null
+    || Number(row.superseded_by) !== replacingId
+    || row.expired_at === null
+    || row.valid_until === null
+    || !Number.isFinite(validUntilTime)
+    || !Number.isFinite(replacingTime)
+    || !Number.isFinite(rowValidFromTime)
+    || !validUntilIsAtOrAfterStart
+    || !(validUntilMatchesNormalExpiry || validUntilMatchesClampedExpiry)
+  ) {
+    throw new ReadbackMismatch('superseded_by_readback_mismatch');
+  }
 }
 
 async function readPageFactId(engine: BrainEngine, data: StatementPageData): Promise<number | null> {
@@ -604,6 +709,15 @@ export async function runMigrateStatementFacts(
       recordFailure(result, `id:${id}`, 'page_missing');
       continue;
     }
+    const kind = options.kinds.get(id);
+    if (kind === undefined) {
+      recordFailure(result, identity.slug, 'missing_kind');
+      continue;
+    }
+    if (!FACT_KINDS.has(kind)) {
+      recordFailure(result, identity.slug, 'invalid_pages_file_kind');
+      continue;
+    }
 
     try {
       const page = await engine.getPage(identity.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true });
@@ -620,7 +734,7 @@ export async function runMigrateStatementFacts(
           if (existing) result.facts_existing++;
           try {
             if (existing && isStatementFactPage(page) && !isJhcPage(page) && !isDreamPagePrivacySensitive(page, page)) {
-              const data = extractStatementPage(page, await readCreatedDate(engine, id));
+              const data = extractStatementPage(page, await readCreatedDate(engine, id), kind);
               assertExistingFactMatches(existing, data);
               candidates.set(id, { data, factId: Number(existing.id) });
             }
@@ -641,7 +755,7 @@ export async function runMigrateStatementFacts(
         continue;
       }
       if (!isStatementFactPage(page)) throw new Error('not_a_client_fact_page');
-      const data = extractStatementPage(page, await readCreatedDate(engine, id));
+      const data = extractStatementPage(page, await readCreatedDate(engine, id), kind);
       const company = await engine.getPage(data.companySlug, { sourceId: DEFAULT_SOURCE });
       if (!company) throw new Error('company_page_missing');
 
@@ -704,11 +818,19 @@ export async function runMigrateStatementFacts(
 
   const tokenMap = new Map<string, Set<number>>();
   for (const candidate of candidates.values()) addCandidateTokens(tokenMap, candidate);
-  const plannedSuperseders = new Map<number, number>();
+  const factIdByPageId = new Map<number, number | null>();
+  const nodeByPageId = new Map<number, string>();
   for (const [replacingPageId, candidate] of candidates) {
-    const replacingFactId = options.apply
+    const factId = options.apply
       ? candidate.factId ?? await readPageFactId(engine, candidate.data)
       : candidate.factId;
+    factIdByPageId.set(replacingPageId, factId);
+    nodeByPageId.set(replacingPageId, factId === null ? pageNode(replacingPageId) : factNode(factId));
+  }
+
+  const proposedReplacements: ProposedReplacement[] = [];
+  for (const [replacingPageId, candidate] of candidates) {
+    const replacingFactId = factIdByPageId.get(replacingPageId) ?? null;
     if (options.apply && replacingFactId === null) continue;
     const targetPageIds = new Set<number>();
     const unresolvedTokens = new Set<string>();
@@ -719,10 +841,6 @@ export async function runMigrateStatementFacts(
         continue;
       }
       const targetPageId = [...matches][0]!;
-      if (targetPageId === replacingPageId) {
-        unresolvedTokens.add(token);
-        continue;
-      }
       targetPageIds.add(targetPageId);
     }
     result.replaces_unresolved += unresolvedTokens.size;
@@ -733,34 +851,92 @@ export async function runMigrateStatementFacts(
         continue;
       }
       const targetFactId = options.apply
-        ? target.factId ?? await readPageFactId(engine, target.data)
+        ? factIdByPageId.get(targetPageId) ?? null
         : target.factId;
       if (targetFactId === null) {
         if (options.apply) {
           result.replaces_unresolved++;
           continue;
         }
-        const plannedForTarget = plannedSuperseders.get(targetPageId);
-        if (plannedForTarget !== undefined && plannedForTarget !== replacingPageId) {
-          recordFailure(result, target.data.page.slug, 'superseded_by_conflict');
-          continue;
-        }
-        plannedSuperseders.set(targetPageId, replacingPageId);
-        result.superseded_links++;
-        continue;
       }
-      const plannedForTarget = plannedSuperseders.get(targetPageId);
-      if (plannedForTarget !== undefined && plannedForTarget !== replacingPageId) {
-        recordFailure(result, target.data.page.slug, 'superseded_by_conflict');
-        continue;
+      proposedReplacements.push({
+        targetPageId,
+        replacingPageId,
+        targetFactId,
+        replacingFactId,
+        targetNode: nodeByPageId.get(targetPageId) ?? pageNode(targetPageId),
+        replacingNode: nodeByPageId.get(replacingPageId) ?? pageNode(replacingPageId),
+        targetSlug: target.data.page.slug,
+      });
+    }
+  }
+
+  const plannedSuperseders = new Map<number, number>();
+  const uniqueReplacements: ProposedReplacement[] = [];
+  const seenReplacementPairs = new Set<string>();
+  for (const replacement of proposedReplacements) {
+    const pair = `${replacement.targetPageId}:${replacement.replacingPageId}`;
+    if (seenReplacementPairs.has(pair)) continue;
+    seenReplacementPairs.add(pair);
+    const plannedForTarget = plannedSuperseders.get(replacement.targetPageId);
+    if (plannedForTarget !== undefined && plannedForTarget !== replacement.replacingPageId) {
+      recordFailure(result, replacement.targetSlug, 'superseded_by_conflict');
+      continue;
+    }
+    plannedSuperseders.set(replacement.targetPageId, replacement.replacingPageId);
+    uniqueReplacements.push(replacement);
+  }
+
+  const proposedSuccessorByNode = new Map<string, string>();
+  for (const replacement of uniqueReplacements) {
+    proposedSuccessorByNode.set(replacement.targetNode, replacement.replacingNode);
+  }
+  const storedSuccessorCache = new Map<number, number | null>();
+  const nextSuccessor = async (node: string): Promise<string | null> => {
+    const factId = nodeFactId(node);
+    if (factId !== null) {
+      let storedSuccessor = storedSuccessorCache.get(factId);
+      if (storedSuccessor === undefined) {
+        storedSuccessor = await readFactSuccessor(engine, factId);
+        storedSuccessorCache.set(factId, storedSuccessor);
       }
-      plannedSuperseders.set(targetPageId, replacingPageId);
-      try {
-        if (options.apply) await setSupersededBy(engine, targetFactId, replacingFactId);
-        result.superseded_links++;
-      } catch (error) {
-        recordFailure(result, target.data.page.slug, error);
+      if (storedSuccessor !== null) {
+        const candidatePageId = [...factIdByPageId.entries()].find(([, id]) => id === storedSuccessor)?.[0];
+        return candidatePageId === undefined
+          ? factNode(storedSuccessor)
+          : nodeByPageId.get(candidatePageId) ?? factNode(storedSuccessor);
       }
+    }
+    return proposedSuccessorByNode.get(node) ?? null;
+  };
+
+  const cyclicReplacements = new Set<ProposedReplacement>();
+  for (const replacement of uniqueReplacements) {
+    let currentNode: string | null = replacement.replacingNode;
+    const visited = new Set<string>();
+    while (currentNode !== null) {
+      if (currentNode === replacement.targetNode) {
+        cyclicReplacements.add(replacement);
+        break;
+      }
+      if (visited.has(currentNode)) break;
+      visited.add(currentNode);
+      currentNode = await nextSuccessor(currentNode);
+    }
+  }
+
+  for (const replacement of uniqueReplacements) {
+    if (cyclicReplacements.has(replacement)) {
+      recordFailure(result, replacement.targetSlug, 'superseded_cycle');
+      continue;
+    }
+    try {
+      if (options.apply && replacement.targetFactId !== null && replacement.replacingFactId !== null) {
+        await setSupersededBy(engine, replacement.targetFactId, replacement.replacingFactId, dependencies);
+      }
+      result.superseded_links++;
+    } catch (error) {
+      recordFailure(result, replacement.targetSlug, error);
     }
   }
 
@@ -803,6 +979,40 @@ export function parsePageIds(contents: string): number[] {
     if (!ids.includes(id)) ids.push(id);
   }
   return ids;
+}
+
+export function parsePageKinds(contents: string): Map<number, string> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(contents);
+  } catch {
+    return new Map();
+  }
+  const values = Array.isArray(parsed)
+    ? parsed
+    : typeof parsed === 'object' && parsed !== null && Array.isArray((parsed as { ids?: unknown }).ids)
+      ? (parsed as { ids: unknown[] }).ids
+      : null;
+  if (!values) throw new Error('invalid_pages_file');
+
+  const kinds = new Map<number, string>();
+  for (const value of values) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) continue;
+    const entry = value as Record<string, unknown>;
+    if (!('kind' in entry)) continue;
+    if (typeof entry.kind !== 'string' || !FACT_KINDS.has(entry.kind)) {
+      throw new Error('invalid_pages_file_kind');
+    }
+    const rawId = entry.id;
+    const id = typeof rawId === 'number'
+      ? rawId
+      : typeof rawId === 'string' && /^\d+$/.test(rawId)
+        ? Number(rawId)
+        : NaN;
+    if (!Number.isSafeInteger(id) || id < 1) throw new Error('invalid_pages_file_id');
+    kinds.set(id, entry.kind);
+  }
+  return kinds;
 }
 
 function parseArgs(argv: string[]): CliOptions {
@@ -855,7 +1065,9 @@ async function main(): Promise<void> {
     const home = process.env.HOME;
     if (!home) throw new Error('missing_home');
     const pagesFile = resolve(options.pagesFile ?? join(import.meta.dir, '../../WP-E2/pages-36.json'));
-    const pageIds = parsePageIds(readFileSync(pagesFile, 'utf8'));
+    const pagesContents = readFileSync(pagesFile, 'utf8');
+    const pageIds = parsePageIds(pagesContents);
+    const kinds = parsePageKinds(pagesContents);
     const config = JSON.parse(readFileSync(resolve(home, '.gbrain/config.json'), 'utf8'));
     const [{ createEngine }, { toEngineConfig }] = await Promise.all([
       import('../../src/core/engine-factory.ts'),
@@ -867,6 +1079,7 @@ async function main(): Promise<void> {
     const result = await runMigrateStatementFacts(engine, {
       apply: options.apply,
       pageIds,
+      kinds,
       ...(options.slug !== undefined ? { slug: options.slug } : {}),
       ...(options.limit !== undefined ? { limit: options.limit } : {}),
       ...(options.backupDir !== undefined ? { backupDir: options.backupDir } : {}),
