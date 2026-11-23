@@ -73,7 +73,10 @@ interface DreamStoreOptions {
 const DREAM_FACT_SOURCE = 'dream-cycle';
 const DREAM_FACT_COLUMNS = ['source_page_id', 'caused_by_event', 'caused_by_task_id'] as const;
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
-const safeError = (e: any) => ['write_not_imported', 'readback_mismatch', 'timeline_readback_missing', 'fact_readback_missing', 'link_endpoint_missing', 'link_readback_missing'].includes(e?.message) ? e.message : (e?.name || 'store_error');
+const safeError = (e: any) => [
+  'write_not_imported', 'readback_mismatch', 'timeline_readback_missing', 'fact_readback_missing',
+  'fact_source_missing', 'link_endpoint_missing', 'link_readback_missing',
+].includes(e?.message) ? e.message : (e?.name || 'store_error');
 const sensitive = (s: string) => /\bjhc\b|jhc-makler|jhc-service|\bCASE-\d{4}-\d{4}\b|\bD-N-[A-Z0-9-]+\b|\bMED-DE-[A-Z0-9-]+\b|\bpatient\w*\b|\bdiagnos\w*\b|medical record|gesundheitsdaten|krankengeschichte|\bversicherungsnehmer\w*\b|\bversicherte[rsn]?\b|\b(?:brustkrebs|krebserkrank\w*|behandlung\w*|erkrankung\w*|krankheit\w*|arztbericht\w*|befund\w*|therapie\w*|schadenfall\w*|schadensfall\w*|schadennummer\w*|schadensnummer\w*)\b/i.test(s);
 
 export function isDreamPagePrivacySensitive(action: unknown, existingPage: unknown | null): boolean {
@@ -183,6 +186,9 @@ export async function storeDreamRequest(
               if (!old && action.aliases?.length) fm.aliases = action.aliases;
               let truth = old?.compiled_truth ?? `# ${action.title}\n`;
               const facts = [...action.facts].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+              if (facts.some(fact => typeof fact.source !== 'string' || fact.source.trim().length === 0)) {
+                throw new Error('fact_source_missing');
+              }
               const refs = action.references.filter(r => !truth.includes(`<!-- dream-ref:${r.slug} -->`));
               const knownFactIds = new Map<string, number>();
               const checkedFactSessions = new Set<string>();

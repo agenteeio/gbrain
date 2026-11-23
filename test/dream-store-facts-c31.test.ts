@@ -141,6 +141,35 @@ test('writes facts to the facts table without changing page text and deduplicate
     `dream-cycle:${encodeURIComponent(slug)}:fact-1`,
     `dream-cycle:${encodeURIComponent(slug)}:fact-2`,
   ]);
+  const timelineSources = await engine.executeRaw<{ source: string }>(
+    'SELECT source FROM timeline_entries WHERE page_id=$1 AND summary = ANY($2::text[]) ORDER BY source',
+    [page.id, facts.map(fact => fact.summary)],
+  );
+  expect(timelineSources.map(row => row.source)).toEqual(['session-1', 'session-2']);
+});
+
+test('rejects dream facts with empty or whitespace sources before writing the page action', async () => {
+  const slug = 'companies/dream-c31-source-required';
+  const facts: DreamFact[] = [
+    { id: 'empty-source', date: '2026-11-23', summary: 'A fact without a source', source: '', quote: 'No source was provided.' },
+    { id: 'blank-source', date: '2026-11-23', summary: 'A fact with a blank source', source: ' \t ', quote: 'The source is whitespace.' },
+  ];
+
+  const result = await (await storeWriter())(engine, requestFor(slug, facts));
+  const page = await engine.getPage(slug, { sourceId: 'default' });
+  const timelines = await engine.executeRaw<{ id: number }>(
+    'SELECT t.id FROM timeline_entries t JOIN pages p ON p.id=t.page_id WHERE p.source_id=$1 AND p.slug=$2',
+    ['default', slug],
+  );
+  const storedFacts = await engine.executeRaw<{ id: number }>(
+    'SELECT id FROM facts WHERE source_id=$1 AND fact = ANY($2::text[])',
+    ['default', facts.map(fact => fact.summary)],
+  );
+
+  expect(result.failures).toEqual([{ page: slug, error: 'fact_source_missing' }]);
+  expect(page).toBeNull();
+  expect(timelines).toEqual([]);
+  expect(storedFacts).toEqual([]);
 });
 
 test('a page with the old Dreaming facts block keeps its text and page row unchanged', async () => {

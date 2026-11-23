@@ -115,7 +115,7 @@ describe('facts.kind spec migration v332', () => {
     expect(v333?.name).toBe('validate_facts_kind_check');
     expect(v333?.idempotent).toBe(true);
     expect(v333?.transaction).toBe(true);
-    expect(LATEST_VERSION).toBe(333);
+    expect(LATEST_VERSION).toBe(334);
     expect(await kindCheckCount()).toBe(1);
 
     await engine.runMigration(332, v332!.sql);
