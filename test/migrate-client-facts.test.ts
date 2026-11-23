@@ -32,22 +32,23 @@ interface FactFixture {
   meetingSlug: string;
   quote: string;
   speaker: string;
-  offsetSeconds: number;
+  offsetSeconds: number | string;
   statement: string;
 }
 
 async function seedFactPage(options: {
   suffix: string;
+  companySlug?: string;
   client?: string;
   statement?: string;
   quote?: string;
   compiledTruth?: string;
   speaker?: string;
-  offsetSeconds?: number;
+  offsetSeconds?: number | string;
   sourceSlug?: string;
   extraFrontmatter?: Record<string, unknown>;
 }): Promise<FactFixture> {
-  const companySlug = `companies/migration-${options.suffix}`;
+  const companySlug = options.companySlug ?? `companies/migration-${options.suffix}`;
   const meetingSlug = options.sourceSlug ?? `meetings/migration-${options.suffix}`;
   const factSlug = `facts/client-${options.suffix}`;
   const quote = options.quote ?? `Exact quote ${options.suffix}`;
@@ -258,6 +259,96 @@ test('reuses a matching existing archive quote', async () => {
   expect(rows[0]!.source_page_id).toBe(priorArchive.id);
   expect(await engine.getPage(priorArchive.slug, { sourceId: ARCHIVE_SOURCE })).not.toBeNull();
   expect(await engine.getPage(`client-fact-quotes/${data.page.id}`, { sourceId: ARCHIVE_SOURCE })).toBeNull();
+});
+
+test('reuses one archive quote across numeric and string offsets', async () => {
+  const first = await seedFactPage({
+    suffix: 'shared-offset-number',
+    statement: 'Statement with numeric offset',
+    quote: 'Shared quote across offset types',
+    offsetSeconds: 37,
+  });
+  const second = await seedFactPage({
+    suffix: 'shared-offset-string',
+    companySlug: first.companySlug,
+    sourceSlug: first.meetingSlug,
+    statement: 'Statement with string offset',
+    quote: first.quote,
+    speaker: first.speaker,
+    offsetSeconds: '37',
+  });
+  const result = await runMigrateClientFacts(engine, {
+    apply: true,
+    pageIds: [first.page.id, second.page.id],
+    backupDir: join(testRoot, 'shared-offset-backup'),
+  });
+  const archives = await engine.executeRaw<{ id: number; slug: string }>(
+    `SELECT id, slug FROM pages
+      WHERE source_id=$1 AND type='source' AND compiled_truth=$2 AND deleted_at IS NULL
+      ORDER BY id`,
+    [ARCHIVE_SOURCE, first.quote],
+  );
+
+  expect(result.pages_moved).toBe(2);
+  expect(result.archive_created).toBe(1);
+  expect(result.archive_reused).toBe(1);
+  expect(result.failures).toBe(0);
+  expect(archives).toHaveLength(1);
+  const archive = archives[0]!;
+  const rows = await timelineRows(archive.slug);
+  expect(rows).toHaveLength(2);
+  expect(rows.every(row => row.source_page_id === archive.id)).toBe(true);
+  expect(rows.map(row => row.summary).sort()).toEqual([
+    'Statement with numeric offset',
+    'Statement with string offset',
+  ]);
+  expect((await engine.getPage(first.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true }))?.deleted_at).toBeTruthy();
+  expect((await engine.getPage(second.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true }))?.deleted_at).toBeTruthy();
+});
+
+test('keeps distinct statements as separate rows for one quote and archive', async () => {
+  const first = await seedFactPage({
+    suffix: 'distinct-statement-one',
+    statement: 'Distinct statement one',
+    quote: 'Shared quote with distinct statements',
+    offsetSeconds: 41,
+  });
+  const second = await seedFactPage({
+    suffix: 'distinct-statement-two',
+    companySlug: first.companySlug,
+    sourceSlug: first.meetingSlug,
+    statement: 'Distinct statement two',
+    quote: first.quote,
+    speaker: first.speaker,
+    offsetSeconds: first.offsetSeconds,
+  });
+  const result = await runMigrateClientFacts(engine, {
+    apply: true,
+    pageIds: [first.page.id, second.page.id],
+    backupDir: join(testRoot, 'distinct-statements-backup'),
+  });
+  const archives = await engine.executeRaw<{ id: number; slug: string }>(
+    `SELECT id, slug FROM pages
+      WHERE source_id=$1 AND type='source' AND compiled_truth=$2 AND deleted_at IS NULL
+      ORDER BY id`,
+    [ARCHIVE_SOURCE, first.quote],
+  );
+
+  expect(result.pages_moved).toBe(2);
+  expect(result.archive_created).toBe(1);
+  expect(result.archive_reused).toBe(1);
+  expect(result.failures).toBe(0);
+  expect(archives).toHaveLength(1);
+  const archive = archives[0]!;
+  const rows = await timelineRows(archive.slug);
+  expect(rows).toHaveLength(2);
+  expect(rows.every(row => row.source_page_id === archive.id)).toBe(true);
+  expect(rows.map(row => row.summary).sort()).toEqual([
+    'Distinct statement one',
+    'Distinct statement two',
+  ]);
+  expect((await engine.getPage(first.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true }))?.deleted_at).toBeTruthy();
+  expect((await engine.getPage(second.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true }))?.deleted_at).toBeTruthy();
 });
 
 test('rejects JHC client pages without writing or backing them up', async () => {

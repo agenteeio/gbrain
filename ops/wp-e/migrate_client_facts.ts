@@ -221,13 +221,26 @@ function extractFactPage(page: Page): FactPageData {
   };
 }
 
-function sameArchiveMetadata(page: Page, data: FactPageData): boolean {
+function isValidArchiveQuote(page: Page, quote: string): boolean {
   return page.type === 'source'
-    && page.compiled_truth === data.quote
-    && page.frontmatter.kind === 'transcript'
+    && page.deleted_at == null
+    && page.compiled_truth === quote
+    && page.frontmatter.kind === 'transcript';
+}
+
+function sameArchiveMetadata(page: Page, data: FactPageData): boolean {
+  return isValidArchiveQuote(page, data.quote)
     && page.frontmatter.source_slug === data.meetingSlug
     && page.frontmatter.speaker === data.speaker
     && page.frontmatter.offset_seconds === data.offsetSeconds;
+}
+
+function sameArchiveRecord(page: Page, expected: Page): boolean {
+  return page.type === 'source'
+    && page.id === expected.id
+    && page.slug === expected.slug
+    && isValidArchiveQuote(page, expected.compiled_truth)
+    && page.frontmatter.kind === expected.frontmatter.kind;
 }
 
 async function ensureSourcePageIdColumn(engine: BrainEngine): Promise<void> {
@@ -275,6 +288,12 @@ function writeBackup(backupDir: string, id: number, rowJson: string, fileSystem:
 }
 
 async function findArchivePage(engine: BrainEngine, data: FactPageData): Promise<Page | null> {
+  const deterministic = await engine.getPage(data.archiveSlug, { sourceId: ARCHIVE_SOURCE, includeDeleted: true });
+  if (deterministic) {
+    if (deterministic.deleted_at) throw new Error('archive_slug_is_deleted');
+    if (!isValidArchiveQuote(deterministic, data.quote)) throw new Error('archive_slug_conflict');
+  }
+
   const exactRows = await engine.executeRaw<{ id: number; slug: string }>(
     `SELECT id, slug FROM pages
       WHERE source_id=$1 AND type='source' AND compiled_truth=$2 AND deleted_at IS NULL
@@ -283,16 +302,11 @@ async function findArchivePage(engine: BrainEngine, data: FactPageData): Promise
   );
   for (const row of exactRows) {
     const candidate = await engine.getPage(row.slug, { sourceId: ARCHIVE_SOURCE });
-    if (candidate && sameArchiveMetadata(candidate, data)) return candidate;
+    if (candidate?.id === row.id && candidate.slug === row.slug && isValidArchiveQuote(candidate, data.quote)) {
+      return candidate;
+    }
   }
-
-  const deterministic = await engine.getPage(data.archiveSlug, { sourceId: ARCHIVE_SOURCE, includeDeleted: true });
-  if (deterministic) {
-    if (deterministic.deleted_at) throw new Error('archive_slug_is_deleted');
-    if (!sameArchiveMetadata(deterministic, data)) throw new Error('archive_slug_conflict');
-    return deterministic;
-  }
-  return null;
+  return deterministic ?? null;
 }
 
 async function createOrReuseArchivePage(engine: BrainEngine, data: FactPageData): Promise<ArchiveMatch> {
@@ -325,9 +339,9 @@ async function timelineRowsForFact(
     `SELECT id, page_id, to_char(date, 'YYYY-MM-DD') AS date, source, summary, detail,
             source_page_id, event_page_id
        FROM timeline_entries
-      WHERE page_id=$1 AND date=$2::date AND source=$3 AND event_page_id IS NULL
+      WHERE page_id=$1 AND date=$2::date AND source=$3 AND summary=$4 AND event_page_id IS NULL
       ORDER BY id`,
-    [companyId, data.eventDate, data.archiveSlug],
+    [companyId, data.eventDate, data.archiveSlug, data.summary],
   );
 }
 
@@ -423,7 +437,7 @@ async function processPage(
 
     const archive = await createOrReuseArchivePage(transactionEngine, currentData);
     const archiveReadback = await transactionEngine.getPage(archive.page.slug, { sourceId: ARCHIVE_SOURCE });
-    if (!archiveReadback || archiveReadback.id !== archive.page.id || !sameArchiveMetadata(archiveReadback, currentData)) {
+    if (!archiveReadback || !sameArchiveRecord(archiveReadback, archive.page)) {
       throw new ReadbackMismatch('archive_readback_mismatch');
     }
 
@@ -443,8 +457,7 @@ async function processPage(
     const timelineAfterWrite = await readTimelineById(transactionEngine, timeline.row.id);
     if (
       !archiveAfterWrite
-      || archiveAfterWrite.id !== archiveReadback.id
-      || !sameArchiveMetadata(archiveAfterWrite, currentData)
+      || !sameArchiveRecord(archiveAfterWrite, archive.page)
       || !timelineAfterWrite
       || !verifyTimelineRow(timelineAfterWrite, company.id, archiveReadback.id, { ...currentData, archiveSlug: archiveReadback.slug })
     ) throw new ReadbackMismatch('migration_readback_mismatch');
