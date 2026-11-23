@@ -552,8 +552,10 @@ test('parsePageKinds reads the real WP-E2 per-page kinds and rejects invalid kin
   const kinds = parsePageKinds(contents);
 
   expect(kinds.size).toBe(36);
-  expect(kinds.get(112721)).toBe('rule');
-  expect([...kinds.values()].filter(kind => kind === 'state')).toHaveLength(35);
+  for (const id of [112721, 112722, 123381, 124254, 124255, 124258, 124260, 124263, 124264, 124266, 124267, 124268, 124270]) {
+    expect(kinds.get(id)).toBe('rule');
+  }
+  expect([...kinds.values()].filter(kind => kind === 'state')).toHaveLength(23);
   expect(parsePageKinds('[117463,124254]')).toEqual(new Map());
   expect(() => parsePageKinds('[{"id":1,"kind":"unknown"}]')).toThrow('invalid_pages_file_kind');
 });

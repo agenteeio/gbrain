@@ -7,7 +7,7 @@
  {
   "id": 112722,
   "slug": "facts/kitarino/c13c6bd1-2880-5da8-a771-ae66a08370ae",
-  "kind": "state"
+  "kind": "rule"
  },
  {
   "id": 114826,
@@ -107,7 +107,7 @@
  {
   "id": 123381,
   "slug": "facts/glavista/6017d170-9f30-5509-ad87-4e047fa4c1d2",
-  "kind": "state"
+  "kind": "rule"
  },
  {
   "id": 124251,
@@ -127,22 +127,22 @@
  {
   "id": 124254,
   "slug": "facts/buerklin/28a3510c-7f55-5044-aaf7-f0bf40f5f6c0",
-  "kind": "state"
+  "kind": "rule"
  },
  {
   "id": 124255,
   "slug": "facts/buerklin/f8ba5745-7d80-5417-a7be-3f25069bd0c6",
-  "kind": "state"
+  "kind": "rule"
  },
  {
   "id": 124258,
   "slug": "facts/kitarino/158a7020-0316-50a3-a9fb-097029009437",
-  "kind": "state"
+  "kind": "rule"
  },
  {
   "id": 124260,
   "slug": "facts/buerklin/474b9e79-5342-5c09-afc0-e93d7eee965a",
-  "kind": "state"
+  "kind": "rule"
  },
  {
   "id": 124261,
@@ -152,31 +152,31 @@
  {
   "id": 124263,
   "slug": "facts/buerklin/ffbf9a73-e39e-53d2-aa03-e36769bb81b2",
-  "kind": "state"
+  "kind": "rule"
  },
  {
   "id": 124264,
   "slug": "facts/buerklin/9ea07cce-23a1-510f-ad74-44cce78dd23a",
-  "kind": "state"
+  "kind": "rule"
  },
  {
   "id": 124266,
   "slug": "facts/buerklin/4a5d7bdb-59fd-570c-a943-8cd5d142f802",
-  "kind": "state"
+  "kind": "rule"
  },
  {
   "id": 124267,
   "slug": "facts/buerklin/a5899a23-2315-5224-a47e-c25e9aa07c9d",
-  "kind": "state"
+  "kind": "rule"
  },
  {
   "id": 124268,
   "slug": "facts/buerklin/47d508fd-6660-56ed-a828-dc72a26c80d5",
-  "kind": "state"
+  "kind": "rule"
  },
  {
   "id": 124270,
   "slug": "facts/kitarino/27986619-ceb4-5e47-ac7f-3bf0a602e3d8",
-  "kind": "state"
+  "kind": "rule"
  }
 ]
