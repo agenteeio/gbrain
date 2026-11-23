@@ -105,7 +105,7 @@ const ARCHIVE_SOURCE = 'archive';
 const REQUIRED_FACT_COLUMN = 'source_page_id';
 const FACT_SOURCE = 'client-fact-migration';
 const DEFAULT_BACKUP_DIR = 'agents/CTO/state/gbrain-wp-e2-backup-2311';
-const FACT_KINDS = new Set(['event', 'preference', 'commitment', 'belief', 'fact', 'idea', 'state', 'rule', 'metric']);
+const FACT_KINDS = new Set(['state', 'rule', 'preference']);
 const DREAM_PAGE_PRIVACY_PATTERN = /\bjhc\b|jhc-makler|jhc-service|\bCASE-\d{4}-\d{4}\b|\bD-N-[A-Z0-9-]+\b|\bMED-DE-[A-Z0-9-]+\b|\bpatient\w*\b|\bdiagnos\w*\b|medical record|gesundheitsdaten|krankengeschichte|\bversicherungsnehmer\w*\b|\bversicherte[rsn]?\b|\b(?:brustkrebs|krebserkrank\w*|behandlung\w*|erkrankung\w*|krankheit\w*|arztbericht\w*|befund\w*|therapie\w*|schadenfall\w*|schadensfall\w*|schadennummer\w*|schadensnummer\w*)\b/i;
 
 class ReadbackMismatch extends Error {}
@@ -449,7 +449,9 @@ async function processPage(
   engine: BrainEngine,
   page: Page,
   data: StatementPageData,
-  backupRowJson: string,
+  expectedRowJson: string,
+  backupDir: string,
+  fileSystem: BackupFileSystem,
   dependencies: MigrationDependencies,
 ): Promise<ProcessResult | { privacySkipped: true } | { rejected: true } | { alreadyDone: true; factId: number | null }> {
   return engine.transaction(async transactionEngine => {
@@ -459,12 +461,22 @@ async function processPage(
     );
     const lockedRowJson = await readPageRowJson(transactionEngine, Number(page.id));
     if (!lockedRowJson) throw new Error('page_missing');
-    if (lockedRowJson !== backupRowJson) throw new Error('page_changed_after_backup');
+    if (lockedRowJson !== expectedRowJson) throw new Error('page_changed_after_backup');
     const current = await transactionEngine.getPage(page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true });
     if (!current || current.id !== page.id) throw new Error('page_missing');
     if (current.deleted_at != null) {
-      const sourceSession = `client-fact-statement:${String(current.frontmatter.id ?? '')}`;
-      const existing = sourceSession.endsWith(':') ? null : await findFactBySession(transactionEngine, sourceSession);
+      const uuid = optionalSlug(current.frontmatter.id);
+      const existing = uuid
+        ? await findFactBySession(transactionEngine, `client-fact-statement:${uuid}`)
+        : null;
+      if (existing) {
+        const currentData = extractStatementPage(
+          current,
+          await readCreatedDate(transactionEngine, Number(current.id)),
+          data.kind,
+        );
+        assertExistingFactMatches(existing, currentData);
+      }
       return { alreadyDone: true as const, factId: existing ? Number(existing.id) : null };
     }
     if (isJhcPage(current)) return { rejected: true as const };
@@ -481,6 +493,7 @@ async function processPage(
     const company = await transactionEngine.getPage(currentData.companySlug, { sourceId: DEFAULT_SOURCE });
     if (!company) throw new Error('company_page_missing');
 
+    writeBackup(backupDir, Number(current.id), lockedRowJson, fileSystem);
     const archive = await createOrReuseArchivePage(transactionEngine, currentData);
     const fact = await ensureFact(transactionEngine, currentData);
     await ensureFactSourcePageLink(transactionEngine, fact.id, Number(archive.page.id));
@@ -568,10 +581,12 @@ async function setSupersededBy(
     const rows = await transactionEngine.executeRaw<{
       superseded_by: number | null;
       valid_from: string;
+      valid_until: string | null;
       expired_at: string | null;
     }>(
       `SELECT superseded_by,
-              to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_from,
+              to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS valid_from,
+              to_char(valid_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS valid_until,
               to_char(expired_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS expired_at
          FROM facts WHERE id=$1 AND source_id=$2 FOR UPDATE`,
       [targetId, DEFAULT_SOURCE],
@@ -580,23 +595,38 @@ async function setSupersededBy(
     const current = rows[0].superseded_by === null ? null : Number(rows[0].superseded_by);
     if (current !== null && current !== replacingId) throw new Error('superseded_by_conflict');
     const replacingRows = await transactionEngine.executeRaw<{ valid_from: string }>(
-      `SELECT to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_from
+      `SELECT to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS valid_from
          FROM facts WHERE id=$1 AND source_id=$2`,
       [replacingId, DEFAULT_SOURCE],
     );
     if (!replacingRows[0]?.valid_from) throw new Error('superseded_replacer_missing');
     const replacingValidFrom = new Date(replacingRows[0].valid_from);
+    if (!Number.isFinite(replacingValidFrom.getTime())) throw new Error('superseded_replacer_missing');
+    let expectedValidUntil: string | null = null;
+    const alreadyExpiredAndLinked = rows[0].expired_at !== null && current === replacingId;
     if (rows[0].expired_at === null) {
       await transactionEngine.expireFact(targetId, {
         supersededBy: replacingId,
         successorFrom: replacingValidFrom,
       });
+      expectedValidUntil = await expectedSupersededValidUntil(
+        transactionEngine,
+        rows[0].valid_from,
+        rows[0].valid_until,
+        replacingValidFrom.toISOString(),
+      );
     }
     await dependencies.beforeSupersededReadback?.(transactionEngine, {
       targetFactId: targetId,
       replacingFactId: replacingId,
     });
-    await verifySupersededReadback(transactionEngine, targetId, replacingId, replacingRows[0].valid_from);
+    await verifySupersededReadback(
+      transactionEngine,
+      targetId,
+      replacingId,
+      expectedValidUntil,
+      alreadyExpiredAndLinked,
+    );
   });
 }
 
@@ -613,7 +643,8 @@ async function verifySupersededReadback(
   engine: BrainEngine,
   targetId: number,
   replacingId: number,
-  replacingValidFrom: string,
+  expectedValidUntil: string | null,
+  alreadyExpiredAndLinked: boolean,
 ): Promise<void> {
   const readback = await engine.executeRaw<{
     superseded_by: number | null;
@@ -629,27 +660,39 @@ async function verifySupersededReadback(
     [targetId, DEFAULT_SOURCE],
   );
   const row = readback[0];
-  const validUntilTime = row?.valid_until === null || row?.valid_until === undefined ? NaN : Date.parse(row.valid_until);
-  const replacingTime = Date.parse(replacingValidFrom);
-  const rowValidFromTime = row ? Date.parse(row.valid_from) : NaN;
-  const validUntilIsAtOrAfterStart = validUntilTime >= rowValidFromTime;
-  const replacingStartsAfterTarget = replacingTime > rowValidFromTime;
-  const validUntilMatchesNormalExpiry = replacingStartsAfterTarget && validUntilTime <= replacingTime;
-  const validUntilMatchesClampedExpiry = replacingTime <= rowValidFromTime && validUntilTime <= Date.now() + 60_000;
+  const validUntilMatches = alreadyExpiredAndLinked
+    ? row?.valid_until !== null && row?.valid_until !== undefined
+    : row?.valid_until === expectedValidUntil;
   if (
     !row
     || row.superseded_by === null
     || Number(row.superseded_by) !== replacingId
     || row.expired_at === null
-    || row.valid_until === null
-    || !Number.isFinite(validUntilTime)
-    || !Number.isFinite(replacingTime)
-    || !Number.isFinite(rowValidFromTime)
-    || !validUntilIsAtOrAfterStart
-    || !(validUntilMatchesNormalExpiry || validUntilMatchesClampedExpiry)
+    || !validUntilMatches
   ) {
     throw new ReadbackMismatch('superseded_by_readback_mismatch');
   }
+}
+
+async function expectedSupersededValidUntil(
+  engine: BrainEngine,
+  validFrom: string,
+  validUntil: string | null,
+  successorFrom: string | null,
+): Promise<string | null> {
+  const rows = await engine.executeRaw<{ expected_valid_until: string | null }>(
+    `SELECT to_char((
+              CASE
+                WHEN $3::timestamptz IS NULL THEN $2::timestamptz
+                WHEN $1::timestamptz < $3::timestamptz
+                  AND $3::timestamptz < COALESCE($2::timestamptz, now()) THEN $3::timestamptz
+                ELSE GREATEST($1::timestamptz, LEAST(COALESCE($2::timestamptz, now()), now()))
+              END
+            ) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS expected_valid_until`,
+    [validFrom, validUntil, successorFrom],
+  );
+  if (!rows[0]) throw new ReadbackMismatch('superseded_by_readback_mismatch');
+  return rows[0].expected_valid_until;
 }
 
 async function readPageFactId(engine: BrainEngine, data: StatementPageData): Promise<number | null> {
@@ -715,7 +758,7 @@ export async function runMigrateStatementFacts(
       continue;
     }
     if (!FACT_KINDS.has(kind)) {
-      recordFailure(result, identity.slug, 'invalid_pages_file_kind');
+      recordFailure(result, identity.slug, 'invalid_kind');
       continue;
     }
 
@@ -726,22 +769,20 @@ export async function runMigrateStatementFacts(
         countClient(result, page.frontmatter.client);
       }
       if (page.deleted_at != null) {
-        result.pages_already_done++;
-        addSlug(result.already_done_slugs, page.slug);
         const uuid = optionalSlug(page.frontmatter.id);
         if (uuid) {
           const existing = await findFactBySession(engine, `client-fact-statement:${uuid}`);
-          if (existing) result.facts_existing++;
-          try {
-            if (existing && isStatementFactPage(page) && !isJhcPage(page) && !isDreamPagePrivacySensitive(page, page)) {
+          if (existing) {
+            if (isStatementFactPage(page) && !isJhcPage(page) && !isDreamPagePrivacySensitive(page, page)) {
               const data = extractStatementPage(page, await readCreatedDate(engine, id), kind);
               assertExistingFactMatches(existing, data);
               candidates.set(id, { data, factId: Number(existing.id) });
             }
-          } catch {
-            // Already-deleted pages are read-only skips; incomplete history is not migrated again.
+            result.facts_existing++;
           }
         }
+        result.pages_already_done++;
+        addSlug(result.already_done_slugs, page.slug);
         continue;
       }
       if (isJhcPage(page)) {
@@ -781,8 +822,7 @@ export async function runMigrateStatementFacts(
 
       const backupRowJson = await readPageRowJson(engine, id);
       if (backupRowJson === null) throw new Error('page_backup_source_missing');
-      writeBackup(backupDir, id, backupRowJson, fileSystem);
-      const committed = await processPage(engine, page, data, backupRowJson, dependencies);
+      const committed = await processPage(engine, page, data, backupRowJson, backupDir, fileSystem, dependencies);
       if ('privacySkipped' in committed) {
         result.privacy_skipped++;
         addSlug(result.privacy_skipped_slugs, page.slug);
