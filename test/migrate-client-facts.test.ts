@@ -419,6 +419,80 @@ test('does not reuse an incomplete archive record', async () => {
   expect(rows[0]?.source).toBe(`client-fact-quotes/${data.page.id}`);
 });
 
+test('dry-run matches apply for conflicting offsets on a shared quote', async () => {
+  const first = await seedFactPage({
+    suffix: 'dry-conflict-offset-number',
+    statement: 'Same statement for conflicting offsets',
+    quote: 'Shared quote with conflicting offsets',
+    offsetSeconds: 37,
+  });
+  const second = await seedFactPage({
+    suffix: 'dry-conflict-offset-string',
+    companySlug: first.companySlug,
+    sourceSlug: first.meetingSlug,
+    statement: first.statement,
+    quote: first.quote,
+    speaker: first.speaker,
+    offsetSeconds: '38',
+  });
+  const pageIds = [first.page.id, second.page.id];
+  const backupDir = join(testRoot, 'dry-conflict-offset-backup');
+  const dryRun = await runMigrateClientFacts(engine, { apply: false, pageIds, backupDir });
+  const applied = await runMigrateClientFacts(engine, { apply: true, pageIds, backupDir });
+  const expected = {
+    pages_checked: 2,
+    pages_moved: 1,
+    failures: 1,
+    archive_created: 1,
+    archive_reused: 0,
+  };
+
+  expect(dryRun).toMatchObject(expected);
+  expect(applied).toMatchObject(expected);
+});
+
+test('dry-run predicts one archive for numeric and string offsets with distinct statements', async () => {
+  const first = await seedFactPage({
+    suffix: 'dry-distinct-statement-number',
+    statement: 'Planned statement one',
+    quote: 'Shared quote with distinct planned statements',
+    offsetSeconds: 37,
+  });
+  const second = await seedFactPage({
+    suffix: 'dry-distinct-statement-string',
+    companySlug: first.companySlug,
+    sourceSlug: first.meetingSlug,
+    statement: 'Planned statement two',
+    quote: first.quote,
+    speaker: first.speaker,
+    offsetSeconds: '37',
+  });
+  const pageIds = [first.page.id, second.page.id];
+  const backupDir = join(testRoot, 'dry-distinct-statements-backup');
+  const timelineCountBefore = (await timelineRows()).length;
+  const dryRun = await runMigrateClientFacts(engine, { apply: false, pageIds, backupDir });
+  const archivesAfterDryRun = await engine.executeRaw<{ id: number; slug: string }>(
+    `SELECT id, slug FROM pages
+      WHERE source_id=$1 AND type='source' AND compiled_truth=$2 AND deleted_at IS NULL
+      ORDER BY id`,
+    [ARCHIVE_SOURCE, first.quote],
+  );
+  const expected = {
+    pages_checked: 2,
+    pages_moved: 2,
+    archive_created: 1,
+    archive_reused: 1,
+    failures: 0,
+  };
+
+  expect(dryRun).toMatchObject(expected);
+  expect(archivesAfterDryRun).toHaveLength(0);
+  expect(await timelineRows()).toHaveLength(timelineCountBefore);
+
+  const applied = await runMigrateClientFacts(engine, { apply: true, pageIds, backupDir });
+  expect(applied).toMatchObject(expected);
+});
+
 test('rejects JHC client pages without writing or backing them up', async () => {
   const data = await seedFactPage({ suffix: 'jhc', client: 'JHC Makler' });
   const backupDir = join(testRoot, 'jhc-backup');

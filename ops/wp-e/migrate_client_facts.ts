@@ -484,25 +484,46 @@ async function processPage(
   });
 }
 
-async function previewPage(engine: BrainEngine, data: FactPageData): Promise<{ archiveCreated: boolean; alreadyExisted: boolean }> {
+interface PlannedState {
+  archives: Map<string, { slug: string; id: number }>;
+  rows: Map<string, string>;
+}
+
+async function previewPage(
+  engine: BrainEngine,
+  data: FactPageData,
+  planned: PlannedState,
+): Promise<{ archiveCreated: boolean; alreadyExisted: boolean }> {
   const company = await engine.getPage(data.companySlug, { sourceId: DEFAULT_SOURCE });
   if (!company) throw new Error('company_page_missing');
-  const archive = await findArchivePage(engine, data);
-  const sourcePageId = archive?.id ?? -1;
-  const priorRows = await timelineRowsForFact(
-    engine,
-    company.id,
-    archive ? { ...data, archiveSlug: archive.slug } : data,
-  );
-  if (priorRows.length > 1) throw new Error('timeline_row_ambiguous');
-  if (priorRows.length === 1) {
-    const prior = priorRows[0]!;
-    if (archive && verifyTimelineRow(prior, company.id, sourcePageId, { ...data, archiveSlug: archive.slug })) {
+  const persisted = await findArchivePage(engine, data);
+  const plannedArchive = persisted ? undefined : planned.archives.get(data.quote);
+  const archiveSlug = persisted?.slug ?? plannedArchive?.slug ?? data.archiveSlug;
+  const archiveExists = persisted !== null || plannedArchive !== undefined;
+
+  if (persisted) {
+    const priorRows = await timelineRowsForFact(engine, company.id, { ...data, archiveSlug });
+    if (priorRows.length > 1) throw new Error('timeline_row_ambiguous');
+    if (priorRows.length === 1) {
+      const prior = priorRows[0]!;
+      if (verifyTimelineRow(prior, company.id, persisted.id, { ...data, archiveSlug })) {
+        return { archiveCreated: false, alreadyExisted: true };
+      }
+      throw new Error('timeline_row_conflict');
+    }
+  }
+
+  const rowKey = `${company.id}|${data.eventDate}|${archiveSlug}|${data.summary}`;
+  if (planned.rows.has(rowKey)) {
+    if (planned.rows.get(rowKey) === data.detail) {
       return { archiveCreated: false, alreadyExisted: true };
     }
     throw new Error('timeline_row_conflict');
   }
-  return { archiveCreated: archive === null, alreadyExisted: false };
+
+  if (!archiveExists) planned.archives.set(data.quote, { slug: data.archiveSlug, id: -1 });
+  planned.rows.set(rowKey, data.detail);
+  return { archiveCreated: !archiveExists, alreadyExisted: false };
 }
 
 export async function runMigrateClientFacts(
@@ -511,6 +532,7 @@ export async function runMigrateClientFacts(
   dependencies: MigrationDependencies = {},
 ): Promise<MigrationResult> {
   const result = emptyResult(options);
+  const planned: PlannedState = { archives: new Map(), rows: new Map() };
   await ensureSourcePageIdColumn(engine);
   await ensureArchiveSource(engine);
 
@@ -555,7 +577,7 @@ export async function runMigrateClientFacts(
       if (!company) throw new Error('company_page_missing');
 
       if (!options.apply) {
-        const preview = await previewPage(engine, data);
+        const preview = await previewPage(engine, data, planned);
         if (preview.alreadyExisted) {
           result.pages_already_rows++;
           addSlug(result.already_row_slugs, page.slug);
