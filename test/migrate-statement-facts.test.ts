@@ -316,6 +316,58 @@ test('repairs a pre-linked supersession that is still open on a re-run', async (
   expect(repairedFact?.valid_until).not.toBeNull();
 });
 
+test('rejects a changed valid_until on an already-linked supersession and rolls it back', async () => {
+  const target = await seedStatementPage({ suffix: 'prelinked-readback-target' });
+  const replacing = await seedStatementPage({ suffix: 'prelinked-readback-replacer', replaces: [target.uuid] });
+  await engine.executeRaw(
+    `UPDATE pages
+        SET created_at = CASE id
+          WHEN $2 THEN TIMESTAMPTZ '2020-01-01 00:00:00+00'
+          WHEN $3 THEN TIMESTAMPTZ '2020-03-01 00:00:00+00'
+        END
+      WHERE source_id=$1 AND id IN ($2, $3)`,
+    [DEFAULT_SOURCE, Number(target.page.id), Number(replacing.page.id)],
+  );
+
+  const initial = await run([target.page, replacing.page], { apply: true });
+  const initiallyTargetFact = await factFor(target);
+  const initiallyReplacingFact = await factFor(replacing);
+  expect(initial.failures).toBe(0);
+  expect(initiallyTargetFact).toMatchObject({
+    valid_until: '2020-03-01T00:00:00Z',
+    superseded_by: initiallyReplacingFact?.id,
+  });
+
+  const rerun = await run([target.page, replacing.page], { apply: true });
+  const rerunTargetFact = await factFor(target);
+  const rerunReplacingFact = await factFor(replacing);
+  expect(rerun.failures).toBe(0);
+  expect(rerun.facts_inserted).toBe(0);
+  expect(rerunTargetFact?.id).toBe(initiallyTargetFact?.id);
+  expect(rerunReplacingFact?.id).toBe(initiallyReplacingFact?.id);
+  expect(rerunTargetFact?.valid_until).toBe('2020-03-01T00:00:00Z');
+
+  const corruptedRerun = await run([target.page, replacing.page], {
+    apply: true,
+    beforeSupersededReadback: async (transactionEngine, context) => {
+      await transactionEngine.executeRaw(
+        "UPDATE facts SET valid_until=TIMESTAMPTZ '2019-01-01 00:00:00+00' WHERE id=$1",
+        [context.targetFactId],
+      );
+    },
+  });
+
+  expect(corruptedRerun.failures).toBe(1);
+  expect(corruptedRerun.failure_details).toContainEqual({
+    slug: target.page.slug,
+    error: 'superseded_by_readback_mismatch',
+  });
+  expect(await factFor(target)).toMatchObject({
+    valid_until: '2020-03-01T00:00:00Z',
+    superseded_by: initiallyReplacingFact?.id,
+  });
+});
+
 test('rolls back supersessions when valid_until differs from the exact engine expiry', async () => {
   const cases = [
     {

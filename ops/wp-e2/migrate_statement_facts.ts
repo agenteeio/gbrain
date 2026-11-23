@@ -582,11 +582,13 @@ async function setSupersededBy(
       superseded_by: number | null;
       valid_from: string;
       valid_until: string | null;
+      valid_until_seconds: string | null;
       expired_at: string | null;
     }>(
       `SELECT superseded_by,
               to_char(valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS valid_from,
               to_char(valid_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS valid_until,
+              to_char(valid_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS valid_until_seconds,
               to_char(expired_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS expired_at
          FROM facts WHERE id=$1 AND source_id=$2 FOR UPDATE`,
       [targetId, DEFAULT_SOURCE],
@@ -604,7 +606,9 @@ async function setSupersededBy(
     if (!Number.isFinite(replacingValidFrom.getTime())) throw new Error('superseded_replacer_missing');
     let expectedValidUntil: string | null = null;
     const alreadyExpiredAndLinked = rows[0].expired_at !== null && current === replacingId;
-    if (rows[0].expired_at === null) {
+    if (alreadyExpiredAndLinked) {
+      expectedValidUntil = rows[0].valid_until_seconds;
+    } else if (rows[0].expired_at === null) {
       await transactionEngine.expireFact(targetId, {
         supersededBy: replacingId,
         successorFrom: replacingValidFrom,
@@ -625,7 +629,6 @@ async function setSupersededBy(
       targetId,
       replacingId,
       expectedValidUntil,
-      alreadyExpiredAndLinked,
     );
   });
 }
@@ -644,7 +647,6 @@ async function verifySupersededReadback(
   targetId: number,
   replacingId: number,
   expectedValidUntil: string | null,
-  alreadyExpiredAndLinked: boolean,
 ): Promise<void> {
   const readback = await engine.executeRaw<{
     superseded_by: number | null;
@@ -660,15 +662,12 @@ async function verifySupersededReadback(
     [targetId, DEFAULT_SOURCE],
   );
   const row = readback[0];
-  const validUntilMatches = alreadyExpiredAndLinked
-    ? row?.valid_until !== null && row?.valid_until !== undefined
-    : row?.valid_until === expectedValidUntil;
   if (
     !row
     || row.superseded_by === null
     || Number(row.superseded_by) !== replacingId
     || row.expired_at === null
-    || !validUntilMatches
+    || row.valid_until !== expectedValidUntil
   ) {
     throw new ReadbackMismatch('superseded_by_readback_mismatch');
   }
