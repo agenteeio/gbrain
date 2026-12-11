@@ -6,13 +6,15 @@
  * modules. Runtime cases import the real PGLite/Postgres engines and cover
  * acceptance checks 1–7 when those modules are available.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import type { PGLiteEngine } from '../src/core/pglite-engine.ts';
+import { resetPgliteState } from './helpers/reset-pglite.ts';
 import type {
   AddEventEntryContext, AddEventEntryParams, AddEventEntryResult, AddEventEntryWrite, BrainEngine,
 } from '../src/core/engine.ts';
 
 let requestSequence = 0;
-let memoryFixture: BrainEngine | undefined;
+let memoryFixture: PGLiteEngine | undefined;
 
 beforeAll(async () => {
   const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
@@ -23,6 +25,11 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await memoryFixture?.disconnect();
+});
+
+beforeEach(async () => {
+  if (!memoryFixture) throw new Error('in-memory PGLite fixture did not initialize');
+  await resetPgliteState(memoryFixture);
 });
 
 function context(managed = false, principalId = 'add-event-fixture'): AddEventEntryContext {

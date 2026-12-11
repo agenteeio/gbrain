@@ -199,8 +199,8 @@ describe('#5567 coordinated writes keep database-only timeline history', () => {
       await f.engine.transaction(tx => withCoordinatedWrite(tx, [f.sourceId], () => tx.executeRaw(`
         UPDATE timeline_entries
         SET event_page_id=CASE summary
-          WHEN $2 THEN $4
-          WHEN $3 THEN $5
+          WHEN $2 THEN $4::integer
+          WHEN $3 THEN $5::integer
         END
         WHERE page_id=$1 AND summary IN ($2,$3)`, [pageId, removed.summary, refreshed.summary, removedEventId, refreshedEventId]), TEST_WRITE_ATTRIBUTION));
       await f.engine.transaction(tx => withCoordinatedWrite(tx, [f.sourceId], () => project(tx), TEST_WRITE_ATTRIBUTION));

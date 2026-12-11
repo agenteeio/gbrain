@@ -95,17 +95,20 @@ describe('addEventLive on local on-disk PGLite', () => {
     await makePage(db, 'people/parallel-target');
     const input = params('people/parallel-target', sourcePageId, 'Parallel live event');
 
-    const pairs = await Promise.all(Array.from({ length: 20 }, () => Promise.all([
-      addEventLive(db, input, newAttribution(), trust),
-      addEventLive(db, input, newAttribution(), trust),
-    ])));
+    const pairs = await Promise.all(Array.from({ length: 20 }, (_, index) => {
+      const pairInput = { ...input, summary: `${input.summary} ${index}` };
+      return Promise.all([
+        addEventLive(db, pairInput, newAttribution(), trust),
+        addEventLive(db, pairInput, newAttribution(), trust),
+      ]);
+    }));
     for (const [left, right] of pairs) {
       expect(left).not.toHaveProperty('code');
       expect(right).not.toHaveProperty('code');
       expect([left, right].filter(row => !('code' in row) && row.inserted)).toHaveLength(1);
       expect(left).toHaveProperty('id', right.id);
     }
-    expect(await rowCount(db, 'people/parallel-target')).toBe(1);
+    expect(await rowCount(db, 'people/parallel-target')).toBe(20);
   });
 
   test('acceptance 4 and 6: managed caller contexts and live unset/false stay held', async () => {
