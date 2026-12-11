@@ -137,6 +137,7 @@ export const DOMAIN_OF: Record<string, string> = {
   'removeLink': 'links', 'getLinks': 'links', 'getBacklinks': 'links', 'listLinkSources': 'links',
   'traverseGraph': 'links', 'traversePaths': 'links', 'traversePathsDetailed': 'links', 'findOrphanPages': 'links',
   'rewriteLinks': OOS.stub,
+  'addEventEntry': OOS.stub,
   // tags
   'addTag': 'tags', 'removeTag': 'tags', 'getTags': 'tags',
   // timeline

@@ -187,6 +187,7 @@ export const RUST_ENGINE_MEMBERS = {
   getSince: 'timeline',
   getOnThisDay: 'timeline',
   getLastSeen: 'timeline',
+  addEventEntry: 'timeline',
   upsertEventProjection: 'timeline',
   // graph
   traverseGraph: 'graph',

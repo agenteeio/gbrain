@@ -56,6 +56,7 @@
         "members": [
           "acquireCycleLock: (lockId: string, opts: { holderPid: number; holderHost: string; acquisitionToken: string; ttlMinutes: number; stealGraceSeconds: number; }) => Promise<{ id: string; fence: string; } | null>",
           "addCodeEdges: (edges: CodeEdgeInput[]) => Promise<number>",
+          "addEventEntry: (params: AddEventEntryParams, ctx: AddEventEntryContext) => Promise<AddEventEntryResult>",
           "addLink: (from: string, to: string, context?: string, linkType?: string, linkSource?: string, originSlug?: string, originField?: string, opts?: { fromSourceId?: string; toSourceId?: string; originSourceId?: string; }) => Promise<void>",
           "addLinksBatch: (links: LinkBatchInput[], opts?: BatchOpts) => Promise<number>",
           "addPageTagsById: (pageId: number, tags: readonly string[], opts?: { tagSource?: \"frontmatter\"; }) => Promise<void>",
@@ -1128,6 +1129,7 @@
         "members": [
           "acquireCycleLock: (lockId: string, opts: Parameters<BrainEngine[\"acquireCycleLock\"]>[1]) => Promise<{ id: string; fence: string; } | null>",
           "addCodeEdges: (edges: CodeEdgeInput[]) => Promise<number>",
+          "addEventEntry: (params: AddEventEntryParams, ctx: AddEventEntryContext) => Promise<AddEventEntryResult>",
           "addLink: (from: string, to: string, context?: string, linkType?: string, linkSource?: string, originSlug?: string, originField?: string, opts?: { fromSourceId?: string; toSourceId?: string; originSourceId?: string; }) => Promise<void>",
           "addLinksBatch: (links: LinkBatchInput[], opts?: BatchOpts) => Promise<number>",
           "addPageTagsById: (pageId: number, tags: readonly string[], opts?: { tagSource?: \"frontmatter\"; }) => Promise<void>",
@@ -3728,6 +3730,52 @@
       {
         "kind": "interface",
         "members": [
+          "attribution: WriteAttribution",
+          "managed: boolean",
+          "trust: WriteTrust"
+        ],
+        "name": "AddEventEntryContext"
+      },
+      {
+        "kind": "type",
+        "name": "AddEventEntryHold",
+        "signature": [
+          "{ code: \"write_tool_not_enabled\"; field: \"engine\"; reason: string; } | { code: \"cross_source_refused\"; field: \"source_page_id\" | \"event_page_id\"; reason: string; } | { code: \"source_missing\"; field: \"source_page_id\"; reason: string; } | { code: \"page_missing\"; field: \"page_slug\"; reason: string; } | { code: \"date_invalid\"; field: \"date\" | \"summary\"; reason: string; } | { code: \"event_page_missing\"; field: \"event_page_id\"; reason: string; } | { code: \"private_source_refused\"; field: \"source_page_id\" | \"event_page_id\" | \"page_readers\" | \"folder_rule_ids\"; reason: string; } | { code: \"event_date_taken\"; field: \"event_page_id\"; reason: string; } | { code: \"existing_row_differs\"; field: \"source_page_id\" | \"event_page_id\"; reason: string; }"
+        ]
+      },
+      {
+        "kind": "interface",
+        "members": [
+          "date: string",
+          "detail?: string | undefined",
+          "event_page_id?: number | undefined",
+          "page_slug: string",
+          "source_id?: string | undefined",
+          "source_page_id: number",
+          "summary: string"
+        ],
+        "name": "AddEventEntryParams"
+      },
+      {
+        "kind": "type",
+        "name": "AddEventEntryResult",
+        "signature": [
+          "AddEventEntryHold | AddEventEntryWrite"
+        ]
+      },
+      {
+        "kind": "interface",
+        "members": [
+          "event_page_id: number | null",
+          "id: number",
+          "inserted: boolean",
+          "source_page_id: number"
+        ],
+        "name": "AddEventEntryWrite"
+      },
+      {
+        "kind": "interface",
+        "members": [
           "auditSite?: \"addLinksBatch\" | \"addTimelineEntriesBatch\" | \"addTakesBatch\" | \"updateTakeEmbeddings\" | \"upsertChunks\" | \"extract.links_inc\" | \"extract.timeline_inc\" | \"extract.links_fs\" | \"extract.timeline_fs\" | \"extract.links_db\" | \"extract.timeline_db\" | \"extract.by_mention\" | \"extract.by_mention.rebuild\" | \"extract.mentions\" | \"extract.stale\" | \"cycle.extract_atoms.provenance\" | \"cycle.synthesize_concepts.provenance\" | \"mcp.put_page.autolink\" | \"sync.import_file\" | \"reindex.markdown\" | \"reindex.multimodal\" | \"backfill.outer\" | \"minion-lock\" | undefined",
           "signal?: AbortSignal | undefined"
         ],
@@ -3738,6 +3786,7 @@
         "members": [
           "acquireCycleLock: (lockId: string, opts: { holderPid: number; holderHost: string; acquisitionToken: string; ttlMinutes: number; stealGraceSeconds: number; }) => Promise<{ id: string; fence: string; } | null>",
           "addCodeEdges: (edges: CodeEdgeInput[]) => Promise<number>",
+          "addEventEntry: (params: AddEventEntryParams, ctx: AddEventEntryContext) => Promise<AddEventEntryResult>",
           "addLink: (from: string, to: string, context?: string, linkType?: string, linkSource?: string, originSlug?: string, originField?: string, opts?: { fromSourceId?: string; toSourceId?: string; originSourceId?: string; }) => Promise<void>",
           "addLinksBatch: (links: LinkBatchInput[], opts?: BatchOpts) => Promise<number>",
           "addPageTagsById: (pageId: number, tags: readonly string[], opts?: { tagSource?: \"frontmatter\"; }) => Promise<void>",
@@ -7289,6 +7338,7 @@
         "members": [
           "acquireCycleLock: (lockId: string, opts: Parameters<BrainEngine[\"acquireCycleLock\"]>[1]) => Promise<{ id: string; fence: string; } | null>",
           "addCodeEdges: (edges: CodeEdgeInput[]) => Promise<number>",
+          "addEventEntry: (params: AddEventEntryParams, ctx: AddEventEntryContext) => Promise<AddEventEntryResult>",
           "addLink: (from: string, to: string, context?: string, linkType?: string, linkSource?: string, originSlug?: string, originField?: string, opts?: { fromSourceId?: string; toSourceId?: string; originSourceId?: string; }) => Promise<void>",
           "addLinksBatch: (links: LinkBatchInput[], opts?: BatchOpts) => Promise<number>",
           "addPageTagsById: (pageId: number, tags: readonly string[], opts?: { tagSource?: \"frontmatter\"; }) => Promise<void>",
@@ -8135,7 +8185,7 @@
         "kind": "variable",
         "name": "EVIDENCE_OMISSION",
         "signature": [
-          "\"\\n\\n[…]\\n\\n\""
+          "\"\\n\\n[\u2026]\\n\\n\""
         ]
       },
       {

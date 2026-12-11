@@ -30,6 +30,7 @@ import { retrySchemaReplayOnDeadlock, schemaDiagnosticConnection, withSchemaLock
 export { hasPostgresCancellationCapability } from './postgres-engine/cancellation.ts';
 import type {
   BrainEngine,
+  AddEventEntryContext, AddEventEntryParams, AddEventEntryResult,
   BatchOpts,
   LinkBatchInput, TimelineBatchInput,
   ReservedConnection,
@@ -154,6 +155,7 @@ import * as identityDecisionsImpl from './engine-sql/identity-decisions.ts';
 import * as tagsImpl from './engine-sql/tags.ts';
 import * as linksImpl from './engine-sql/links.ts';
 import * as timelineImpl from './engine-sql/timeline.ts';
+import { addEventEntry as runAddEventEntry } from './timeline-event-entry.ts';
 import * as sourcesImpl from './engine-sql/sources.ts';
 import * as persistenceStateImpl from './engine-sql/persistence-state.ts';
 import * as transactionSettingsImpl from './engine-sql/transaction-settings.ts';
@@ -2031,6 +2033,8 @@ export class PostgresEngine implements BrainEngine {
   }
 
   // Timeline
+  async addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult> { return runAddEventEntry(this, tx => (tx as PostgresEngine).engineSql, params, ctx, false); }
+
   async addTimelineEntry(
     slug: string,
     entry: TimelineInput,
