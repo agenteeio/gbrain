@@ -36,3 +36,32 @@ Acceptance checks executed: 13
 ## CTO re-run (tsc with 12 GB heap)
 
 Full tsc --noEmit: 0 errors in ops/redesign, test/redesign-summary-preview.test.ts. 2 errors remain in untouched files ops/wp-e2/migrate_statement_facts.ts and test/migrate-statement-facts.test.ts (present on master base). CLI transcript regenerated, name scan clean (denominator: fixture, transcript, test, PROOF).
+
+## v3.1 regression tests: restored vs out of scope
+
+### Verification
+
+- `bun --config=/dev/null test test/redesign-summary-preview.test.ts`: 28 tests passed, 0 failed, 157 assertions. The run covered the 13 restored v3.1 behaviors and both malformed-frontmatter cases.
+- `NODE_OPTIONS=--max-old-space-size=12288 bunx tsc --noEmit` (re-run by the CTO outside the Luna sandbox): 2 errors, both pre-existing and not ours (ops/wp-e2/migrate_statement_facts.ts:418 and test/migrate-statement-facts.test.ts:568); none in changed files.
+
+### v3.1 behaviors absent from the current suite
+
+1. **Restored:** Fact validity, expiry, supersession, and future-start boundaries are checked before model input.
+2. **Restored:** A valid historical fact remains available behind more than fifty newer candidates.
+3. **Restored:** The display timeline caps at twenty and withholds linked event text edited after the cutoff.
+4. **Restored:** Fact dates and projected event pages remain source-scoped.
+5. **Restored:** Typed citation IDs, projected producer fields, nullable setters, and the original revision baseline are covered.
+6. **Restored:** Same-slug facts/events from other sources and cross-source citation IDs are rejected.
+7. **Restored:** Accepted text, unknown citations, uncited statements, model holds, and provenance remain distinct.
+8. **Restored:** An extra paragraph field makes the model response invalid and cannot add uncited visible text.
+9. **Restored:** The original baseline is retained while a page with no cutoff-eligible evidence is held without a model turn.
+10. **Restored:** Reader and model failures produce held results with typed refusals.
+11. **Restored:** Mutating the model payload cannot alter the reader snapshot or private citation map.
+12. **Restored in part:** Literal HTML-like text is preserved verbatim. Semantic correctness of named-setter judgment remains model-side and is out of scope for deterministic code assertions.
+13. **Restored:** Eligible pages receive one model turn, and timeline-only historical evidence can produce a draft.
+
+The offset-equivalent cutoff/binding behavior and six-input fixture path were already covered. The existing CLI test now also compares a second fixture replay and verifies deterministic report output.
+
+### Task B: fail-closed frontmatter
+
+`parseFrontmatter` now rejects invalid JSON and non-object values with `MalformedFrontmatterError`. `readEvidence` converts that error at either visibility check into a `reader_error` refusal and returns empty evidence, so neither a primary page nor linked page can contribute a baseline, model payload, or linked evidence. The fixture SQL executor uses the same parser; its linked-page query leaves visibility validation to the reader so malformed rows produce the typed refusal at the linked-page check.

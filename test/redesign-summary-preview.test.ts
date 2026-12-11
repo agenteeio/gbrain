@@ -423,6 +423,318 @@ describe('read-only summary preview v4', () => {
     check(fixtureData.slugs.length === 6, 'fixture contains six generic pilot-like pages');
     const firstCitation = replay.report.results[0]?.draft?.statements[0]?.provenance[0]?.row;
     equal(firstCitation?.kind === 'fact' ? firstCitation.set_by : undefined, null, 'setter remains nullable');
+
+    const secondReplay = await runPreviewFixture(FIXTURE_PATH, join(TEMP_ROOT, 'repeat/proof/cli-six-inputs.txt'));
+    equal(secondReplay.report, replay.report, 'replaying the same fixture produces the same report');
+  });
+
+  test('applies validity, expiry, supersession, and future-start boundaries before model evidence', async () => {
+    const input = await fixture();
+    const modelFactIds: number[][] = [];
+    const output = await withExecutor(input, executor => runSummaryPreview({
+      slugs: ['clients/pilot-a'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+      model: request => {
+        modelFactIds.push(request.payload.facts.map(row => row.id));
+        return input.model_outputs['clients/pilot-a'];
+      },
+    }));
+    const ids = modelFactIds[0] ?? [];
+    check(ids.includes(7), 'active fact reaches the model');
+    check(ids.includes(10), 'fact ending after the cutoff remains eligible');
+    check(ids.includes(11), 'fact expiring after the cutoff remains eligible');
+    check(!ids.includes(8), 'fact ending exactly at the exclusive cutoff is excluded');
+    check(!ids.includes(9), 'fact expiring exactly at the cutoff is excluded');
+    check(!ids.includes(12), 'fact with unresolved supersession and no effective end is excluded');
+    check(!ids.includes(13), 'fact whose valid_from is after the cutoff is excluded');
+    check(!ids.includes(14), 'superseded fact ending exactly at the cutoff is excluded');
+    equal(output.results[0]?.status, 'drafted', 'eligible facts still produce a cited preview');
+  });
+
+  test('keeps a valid historical fact behind more than fifty newer candidates', async () => {
+    const input = await fixture();
+    const sourceFact = fact(input, 7);
+    input.facts = input.facts.filter(row => row.entity_slug !== 'clients/pilot-a');
+    for (let index = 0; index < 60; index++) {
+      input.facts.push({
+        ...sourceFact,
+        id: 5000 + index,
+        fact: `Newer synthetic candidate ${index}`,
+        valid_from: `2026-01-${String((index % 28) + 1).padStart(2, '0')}T00:00:00Z`,
+      });
+    }
+    input.facts.push({ ...sourceFact, id: 499, fact: 'Older valid synthetic candidate', valid_from: '2020-01-01T00:00:00Z' });
+
+    await withExecutor(input, async executor => {
+      const read = await readEvidence(executor, 'clients/pilot-a', input.asOf);
+      check(read.evidence.fact_read.rows_seen > 50, 'the reader examines more than fifty eligible facts');
+      check(read.evidence.facts.some(row => row.id === 499), 'the older valid fact survives newer candidates');
+    });
+  });
+
+  test('caps the display timeline at twenty and withholds linked event text edited after cutoff', async () => {
+    const input = await fixture();
+    await withExecutor(input, async executor => {
+      const read = await readEvidence(executor, 'clients/pilot-f', input.asOf);
+      equal(read.evidence.events.length, 20, 'display timeline is capped at twenty events');
+      check(read.evidence.events.every((row, index, rows) => index === 0
+        || rows[index - 1]!.date < row.date
+        || rows[index - 1]!.date === row.date && rows[index - 1]!.id < row.id), 'display timeline has stable ascending date and ID order');
+      check(!read.evidence.events.some(row => row.id === 999), 'older event remains outside the display timeline');
+      check(!read.evidence.linked.some(row => row.id === 4001), 'event page edited after cutoff is withheld');
+      check(read.refusals.some(row => row.code === 'linked_page_unavailable_at_cutoff' && row.item_id === 4001), 'withheld event page emits a typed refusal');
+    });
+  });
+
+  test('applies fact dates and keeps projected event pages source-scoped', async () => {
+    const input = await fixture();
+    const historicalFact = fact(input, 30);
+    historicalFact.valid_from = '2026-03-02T00:00:00Z';
+    await withExecutor(input, async executor => {
+      const futureFact = await readEvidence(executor, 'clients/pilot-f', input.asOf);
+      check(!futureFact.evidence.facts.some(row => row.id === 30), 'future fact date is withheld');
+      check(futureFact.evidence.events.some(row => row.id === 997), 'timeline eligibility follows its own event date');
+      check(!futureFact.evidence.linked.some(row => row.id === 4001), 'post-cutoff linked event body is not admitted');
+      check(futureFact.refusals.some(row => row.code === 'linked_page_unavailable_at_cutoff' && row.item_id === 4001), 'post-cutoff body refusal identifies its linked page');
+    });
+
+    historicalFact.valid_from = '2025-12-02T00:00:00Z';
+    await withExecutor(input, async executor => {
+      const sourceScoped = await readEvidence(executor, 'clients/pilot-f', input.asOf);
+      check(sourceScoped.evidence.facts.some(row => row.id === 30), 'historical fact is eligible at the cutoff');
+      check(sourceScoped.evidence.events.some(row => row.id === 998), 'same-source event remains eligible');
+      check(!sourceScoped.evidence.linked.some(row => row.id === 1998), 'same-slug event page from another source is withheld');
+      check(sourceScoped.refusals.some(row => row.code === 'linked_page_unavailable_at_cutoff' && row.item_id === 1998), 'cross-source event-page refusal identifies the page');
+    });
+  });
+
+  test('uses typed citation IDs, projected fields, nullable setter, and original revision baseline', async () => {
+    const input = await fixture();
+    input.facts = input.facts.filter(row => row.id !== 12);
+    await withExecutor(input, async executor => {
+      const read = await readEvidence(executor, 'clients/pilot-a', input.asOf);
+      check(read.evidence.citations.some(row => row.id === 'fact:7' && row.kind === 'fact'), 'fact citation is typed');
+      check(read.evidence.citations.some(row => row.id === 'event:7' && row.kind === 'event'), 'numeric fact and event IDs remain distinct');
+      equal(read.evidence.facts.find(row => row.id === 7)?.set_by, null, 'a role class never becomes a person setter');
+      equal(read.evidence.facts.find(row => row.id === 7)?.attributed_to, 'user', 'producer attribution stays a role class');
+      equal(read.evidence.original?.revision, '00000000-0000-4000-8000-000000000001', 'current revision is retained as the comparison baseline');
+      check(read.evidence.original?.summary.includes('Current summary: weekly settlement is used.'), 'current summary remains available as a baseline');
+
+      const output = await runSummaryPreview({
+        slugs: ['clients/pilot-a'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+        model: request => {
+          equal(Object.keys(request.payload).sort(), ['asOf', 'cause_events', 'events', 'facts', 'linked', 'page', 'slug'].sort(), 'model payload contains only the current allowlisted fields');
+          check(!('summary' in (request.payload.page ?? {})) && !('revision' in (request.payload.page ?? {})), 'baseline text and revision are not sent as model evidence');
+          check(request.payload.page?.untrusted === true, 'page identity is marked untrusted');
+          return input.model_outputs['clients/pilot-a'];
+        },
+      });
+      equal(output.results[0]?.status, 'drafted', 'valid typed citations are accepted');
+      equal(output.results[0]?.draft?.statements[0]?.provenance.map(row => row.kind), ['fact', 'event'], 'citation namespaces resolve to the intended row kinds');
+    });
+  });
+
+  test('keeps same-slug facts and events source-scoped and rejects cross-source citations', async () => {
+    const input = await fixture();
+    await withExecutor(input, async executor => {
+      const read = await readEvidence(executor, 'clients/pilot-b', input.asOf);
+      equal(read.evidence.facts.map(row => row.id), [20], 'same-slug fact from another source is absent');
+      equal(read.evidence.events.map(row => row.id), [31], 'event owned by a same-slug page in another source is absent');
+      const output = await runSummaryPreview({
+        slugs: ['clients/pilot-b'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+        model: () => ({ statements: [{ text: 'A cross-source citation attempt.', cites: ['fact:21'] }], holds: [] }),
+      });
+      equal(output.results[0]?.status, 'held', 'per-page citation map rejects another source fact ID');
+      check(output.refusals.some(row => row.code === 'unknown_citation'), 'cross-source citation is a typed refusal');
+    });
+  });
+
+  test('retains accepted text, citation failures, model holds, and provenance separately', async () => {
+    const input = await fixture();
+    await withExecutor(input, async executor => {
+      const output = await runSummaryPreview({
+        slugs: ['clients/pilot-b'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+        model: () => ({
+          statements: [
+            { text: 'Pilot B is reviewing an open account.', cites: ['fact:20'] },
+            { text: 'Unknown citation text.', cites: ['fact:99999'] },
+            { text: 'Uncited synthetic text.', cites: [] },
+          ],
+          holds: [{ text: 'A synthetic point needs review.', reason: 'needs review', cites: ['event:31'] }],
+        }),
+      });
+      const result = output.results[0]!;
+      equal(result.status, 'drafted_with_holds', 'a mixed response preserves its accepted draft and holds');
+      equal(result.draft?.text, 'Pilot B is reviewing an open account.', 'only accepted text appears in the draft');
+      equal(result.holds.map(row => row.reason), ['unknown_citation', 'uncited_statement', 'needs review'], 'citation and model holds stay distinct');
+      equal(result.holds[0]?.provenance.length, 0, 'unknown citation does not resolve to a different row');
+      equal(result.holds[2]?.provenance[0]?.row.id, 31, 'model hold retains resolved event provenance');
+      check(output.refusals.some(row => row.code === 'unknown_citation' && row.statement_index === 1), 'unknown citation refusal identifies its statement');
+      check(output.refusals.some(row => row.code === 'uncited_statement' && row.statement_index === 2), 'uncited refusal identifies its statement');
+      equal(output.counts.acceptedStatements, 1, 'accepted statement count is separate from holds');
+      equal(output.counts.holds, 3, 'all visible holds are counted');
+    });
+  });
+
+  test('rejects an extra paragraph field so it cannot add uncited visible text', async () => {
+    const input = await fixture();
+    await withExecutor(input, async executor => {
+      const output = await runSummaryPreview({
+        slugs: ['clients/pilot-a'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+        model: () => ({ paragraph: 'uncited synthetic content', statements: [{ text: 'Valid cited text.', cites: ['fact:7'] }], holds: [] }),
+      });
+      equal(output.results[0]?.draft, null, 'schema-invalid response cannot add a paragraph');
+      equal(output.results[0]?.status, 'held', 'schema-invalid response holds the page');
+      check(output.refusals.some(row => row.code === 'invalid_model_output'), 'schema refusal is typed');
+    });
+  });
+
+  test('retains the original baseline and holds a page without cutoff-eligible evidence', async () => {
+    const input = await fixture();
+    let modelCalled = false;
+    await withExecutor(input, async executor => {
+      const output = await runSummaryPreview({
+        slugs: ['clients/pilot-d'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+        model: () => { modelCalled = true; return { statements: [], holds: [] }; },
+      });
+      const result = output.results[0]!;
+      equal(result.status, 'held', 'page with no eligible evidence is held');
+      equal(result.original?.summary, 'A current body that changed after the cutoff.', 'current summary remains only as the comparison baseline');
+      equal(result.original?.revision, '00000000-0000-4000-8000-000000000004', 'baseline revision is retained');
+      equal(result.draft, null, 'no empty draft is emitted');
+      check(output.refusals.some(row => row.code === 'page_body_after_cutoff'), 'post-cutoff body emits a named refusal');
+      check(output.refusals.some(row => row.code === 'no_usable_evidence'), 'absence of evidence emits a named refusal');
+      equal(modelCalled, false, 'no model turn starts without eligible evidence');
+    });
+  });
+
+  test('turns reader and model failures into held results with typed refusals', async () => {
+    const input = await fixture();
+    const readerFailure = await runSummaryPreview({
+      slugs: ['clients/pilot-a'], asOf: input.asOf,
+      reader: { readEvidence: async () => { throw new Error('synthetic reader failure'); } },
+      model: () => ({ statements: [], holds: [] }),
+    });
+    equal(readerFailure.results[0]?.status, 'held', 'reader failure produces a held result');
+    check(readerFailure.refusals.some(row => row.code === 'reader_error'), 'reader failure emits a typed refusal');
+
+    await withExecutor(input, async executor => {
+      const modelFailure = await runSummaryPreview({
+        slugs: ['clients/pilot-a'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+        model: () => { throw new Error('synthetic model failure'); },
+      });
+      equal(modelFailure.results[0]?.status, 'held', 'model failure produces a held result');
+      check(modelFailure.refusals.some(row => row.code === 'model_error'), 'model failure emits a typed refusal');
+      equal(modelFailure.results[0]?.original?.revision, '00000000-0000-4000-8000-000000000001', 'model failure retains baseline revision');
+    });
+  });
+
+  test('detaches model payload from the reader snapshot and citation map', async () => {
+    const input = await fixture();
+    await withExecutor(input, async executor => {
+      const output = await runSummaryPreview({
+        slugs: ['clients/pilot-a'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+        model: request => {
+          const modelFact = request.payload.facts.find(row => row.id === 7);
+          if (!modelFact) throw new Error('pilot_a_model_fact_missing');
+          modelFact.fact = 'MUTATED BY SYNTHETIC MODEL';
+          const modelEvent = request.payload.events.find(row => row.id === 7);
+          if (!modelEvent) throw new Error('pilot_a_model_event_missing');
+          modelEvent.summary = 'MUTATED SYNTHETIC EVENT';
+          return { statements: [{ text: 'The weekly settlement runs on Mondays.', cites: ['fact:7'] }], holds: [] };
+        },
+      });
+      equal(output.results[0]?.draft?.statements[0]?.provenance[0]?.row.kind, 'fact', 'provenance retains the fact row kind');
+      equal(output.results[0]?.draft?.statements[0]?.provenance[0]?.row.kind === 'fact'
+        ? output.results[0]?.draft?.statements[0]?.provenance[0]?.row.fact : undefined,
+      'The weekly settlement runs on Mondays.', 'callback mutation cannot change the private citation snapshot');
+      equal(output.results[0]?.timeline[0]?.summary, 'Weekly settlement confirmed.', 'callback mutation cannot change the reader timeline');
+    });
+  });
+
+  test('keeps literal HTML text unchanged while semantic setter judgment remains model-side', async () => {
+    const input = await fixture();
+    await withExecutor(input, async executor => {
+      const output = await runSummaryPreview({
+        slugs: ['clients/pilot-b'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+        model: request => {
+          check(request.trustedSkill.includes('attributed_to is a role class'), 'trusted model guidance explains the setter limitation');
+          return { statements: [{ text: '<ul><li>literal pilot preview text</li></ul>', cites: ['fact:20'] }], holds: [] };
+        },
+      });
+      equal(output.results[0]?.draft?.text, '<ul><li>literal pilot preview text</li></ul>', 'HTML-like model text remains a literal string');
+      equal(output.results[0]?.status, 'drafted', 'valid citation validation does not add a semantic judgment gate');
+    });
+  });
+
+  test('uses one model turn per eligible page and accepts a timeline-only historical snapshot', async () => {
+    const input = await fixture();
+    input.events.push({ id: 40, page_id: 1003, date: '2026-02-20', source: 'fixture', summary: 'Synthetic historical event remains available.', detail: '', event_page_id: null, source_page_id: null });
+    const calls: string[] = [];
+    await withExecutor(input, async executor => {
+      const output = await runSummaryPreview({
+        slugs: ['clients/pilot-a', 'clients/pilot-c', 'clients/pilot-d'], asOf: input.asOf,
+        reader: createSqlPreviewReader(executor),
+        model: request => {
+          calls.push(request.payload.slug);
+          return request.payload.slug === 'clients/pilot-d'
+            ? { statements: [{ text: 'A synthetic historical event remains available.', cites: ['event:40'] }], holds: [] }
+            : input.model_outputs['clients/pilot-a'];
+        },
+      });
+      equal(calls, ['clients/pilot-a', 'clients/pilot-d'], 'eligible pages get one turn and empty-evidence pages get none');
+      equal(new Set(calls).size, calls.length, 'no page receives a second model turn');
+      equal(output.results.length, 3, 'every requested page receives a result');
+      equal(output.results[1]?.status, 'held', 'page identity and baseline alone do not trigger a model turn');
+      equal(output.results[2]?.status, 'drafted', 'timeline-only evidence can produce a cited draft');
+      equal(output.results[2]?.original?.revision, '00000000-0000-4000-8000-000000000004', 'timeline-only result retains current baseline revision');
+      equal(output.results[2]?.draft?.text, 'A synthetic historical event remains available.', 'future-edited summary body is not needed for timeline evidence');
+    });
+  });
+
+  test('holds a primary page with malformed frontmatter before baseline or model input', async () => {
+    const input = await fixture();
+    const page = input.pages.find(row => row.slug === 'clients/pilot-a' && row.source_id === 'default');
+    if (!page) throw new Error('pilot_a_fixture_page_missing');
+    page.frontmatter = '{"visibility":';
+
+    let modelInput: SummaryPreviewModelRequest | null = null;
+    const output = await withExecutor(input, executor => runSummaryPreview({
+      slugs: ['clients/pilot-a'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+      model: request => {
+        modelInput = request;
+        return input.model_outputs['clients/pilot-a'];
+      },
+    }));
+
+    equal(output.results[0]?.status, 'held', 'a primary page with invalid frontmatter is held');
+    equal(output.results[0]?.original, null, 'malformed frontmatter cannot become a baseline');
+    equal(output.results[0]?.draft, null, 'malformed frontmatter cannot produce a draft');
+    equal(modelInput, null, 'malformed frontmatter never reaches the model');
+    check(output.refusals.some(row => row.code === 'reader_error' && row.slug === 'clients/pilot-a'
+      && row.message.includes('clients/pilot-a') && row.message.includes('frontmatter')), 'the refusal names the requested page and malformed frontmatter');
+  });
+
+  test('holds a linked page whose parsed frontmatter is not an object', async () => {
+    const input = await fixture();
+    const linkedPage = input.pages.find(row => row.id === 3001);
+    if (!linkedPage) throw new Error('pilot_a_linked_page_missing');
+    linkedPage.frontmatter = '[]';
+
+    let modelInput: SummaryPreviewModelRequest | null = null;
+    const output = await withExecutor(input, executor => runSummaryPreview({
+      slugs: ['clients/pilot-a'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+      model: request => {
+        modelInput = request;
+        return input.model_outputs['clients/pilot-a'];
+      },
+    }));
+
+    equal(output.results[0]?.status, 'held', 'a linked page with a non-object frontmatter value holds its owner page');
+    equal(output.results[0]?.original, null, 'a malformed linked page invalidates the partial evidence baseline');
+    equal(output.results[0]?.draft, null, 'a malformed linked page cannot produce a draft');
+    equal(modelInput, null, 'malformed linked page text never reaches the model');
+    check(output.refusals.some(row => row.code === 'reader_error' && row.slug === 'clients/pilot-a'
+      && row.message.includes('events/pilot-a-settlement') && row.message.includes('frontmatter')), 'the refusal names the linked page with malformed frontmatter');
   });
 });
 

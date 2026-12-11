@@ -7,6 +7,7 @@
 import { MAX_SEARCH_LIMIT } from '../../src/core/engine.ts';
 import { renderFragment, type SqlFragment } from '../../src/core/engine-sql/fragment.ts';
 import type { ExecResult, QueryOpts, Row, SqlExecutor } from '../../src/core/engine-sql/executor.ts';
+import { parseFrontmatter } from './preview-summary-reader.ts';
 
 export type PreviewFixtureRow = Record<string, unknown>;
 
@@ -36,12 +37,7 @@ function result<T>(rows: unknown[]): ExecResult<T> {
 }
 
 function frontmatter(row: PreviewFixtureRow): Record<string, unknown> {
-  const raw = row.frontmatter;
-  if (raw && typeof raw === 'object') return raw as Record<string, unknown>;
-  if (typeof raw === 'string') {
-    try { return JSON.parse(raw) as Record<string, unknown>; } catch { return {}; }
-  }
-  return {};
+  return parseFrontmatter(row.frontmatter, typeof row.slug === 'string' ? row.slug : '(unknown page)');
 }
 
 function isPageVisible(row: PreviewFixtureRow): boolean {
@@ -144,7 +140,8 @@ class PreviewFixtureSqlExecutor implements SqlExecutor {
       const eventWanted = new Set(Array.isArray(eventIds) ? eventIds : []);
       const sourceWanted = new Set(Array.isArray(sourceIds) ? sourceIds : []);
       const rows = this.fixture.pages.filter(row => ((eventWanted.has(row.id) && row.type === type) || sourceWanted.has(row.id))
-        && row.source_id === sourceId && row.deleted_at == null && row.body_storage !== 'segmented' && isPageVisible(row)
+        // Let the reader validate linked-page frontmatter and return its typed hold.
+        && row.source_id === sourceId && row.deleted_at == null && row.body_storage !== 'segmented'
         && epoch(row.created_at) <= epoch(asOf) && epoch(row.updated_at) <= epoch(asOf))
         .sort((a, b) => Number(a.id) - Number(b.id))
         .map(row => ({ ...row, linked_kind: eventWanted.has(row.id) && row.type === type ? 'event_page' : 'source_page' }));

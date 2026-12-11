@@ -145,17 +145,30 @@ function filteredBody(value: unknown, filters: PreviewBodyFilters, omitRows?: Re
   return filters.takesFenceStripper(filters.visibilityFilter(body, omitRows));
 }
 
-function parseFrontmatter(value: unknown): Record<string, unknown> {
-  if (typeof value === 'string') {
-    try { const parsed = JSON.parse(value); return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {}; }
-    catch { return {}; }
+export class MalformedFrontmatterError extends Error {
+  constructor(pageSlug: string, reason: string) {
+    super(`Could not verify visibility for page ${pageSlug}: malformed frontmatter (${reason}).`);
+    this.name = 'MalformedFrontmatterError';
   }
-  return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+
+export function parseFrontmatter(value: unknown, pageSlug: string): Record<string, unknown> {
+  let parsed = value;
+  if (typeof value === 'string') {
+    try { parsed = JSON.parse(value); }
+    catch { throw new MalformedFrontmatterError(pageSlug, 'invalid JSON'); }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new MalformedFrontmatterError(pageSlug, 'expected a JSON object');
+  }
+  return parsed as Record<string, unknown>;
 }
 
 function pageIsVisible(row: RawRow, filters: PreviewBodyFilters): boolean {
-  if (filters.pageVisibilityFilter) return filters.pageVisibilityFilter(row);
-  const visibility = parseFrontmatter(row.frontmatter).visibility ?? row.visibility;
+  const pageSlug = typeof row.slug === 'string' ? row.slug : '(unknown page)';
+  const frontmatter = parseFrontmatter(row.frontmatter, pageSlug);
+  if (filters.pageVisibilityFilter) return filters.pageVisibilityFilter({ ...row, frontmatter });
+  const visibility = frontmatter.visibility ?? row.visibility;
   return visibility !== 'private';
 }
 
@@ -300,7 +313,7 @@ function citationRows(evidence: SummaryEvidenceSet): SummaryEvidenceSet['citatio
 }
 
 /** Execute one page's scoped read through the injected SQL executor. */
-export async function readEvidence(
+async function readEvidenceUnchecked(
   executor: SqlExecutor,
   slug: string,
   asOfInput: string | Date,
@@ -470,6 +483,23 @@ export async function readEvidence(
   evidence.linked = linked.sort((a, b) => a.id - b.id);
   evidence.citations = citationRows(evidence);
   return { evidence, refusals };
+}
+
+export async function readEvidence(
+  executor: SqlExecutor,
+  slug: string,
+  asOfInput: string | Date,
+  bodyFilters?: PreviewBodyFilters,
+): Promise<PreviewReaderResult> {
+  try {
+    return await readEvidenceUnchecked(executor, slug, asOfInput, bodyFilters);
+  } catch (error) {
+    if (!(error instanceof MalformedFrontmatterError)) throw error;
+    return {
+      evidence: emptyEvidence(slug),
+      refusals: [refusal(slug, 'reader_error', error.message)],
+    };
+  }
 }
 
 export function createSqlPreviewReader(executor: SqlExecutor, bodyFilters?: PreviewBodyFilters): SummaryPreviewReader {
