@@ -10,22 +10,25 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type {
+  AddEventEntryContext, AddEventEntryParams, AddEventEntryResult, AddEventEntryWrite, BrainEngine,
+} from '../src/core/engine.ts';
 
 let requestSequence = 0;
-function context(managed = false, principalId = 'add-event-fixture') {
+function context(managed = false, principalId = 'add-event-fixture'): AddEventEntryContext {
   requestSequence += 1;
   const suffix = String(requestSequence).padStart(12, '0');
   return {
     attribution: {
       requestId: `00000000-0000-4000-8000-${suffix}`,
-      principal: { kind: 'application', id: principalId },
+      principal: { kind: 'application' as const, id: principalId },
     },
     trust: { tier: 'agent_written' as const, origin: null },
     managed,
   };
 }
 
-async function withMemoryFixture(fn: (engine: any) => Promise<void>): Promise<void> {
+async function withMemoryFixture(fn: (engine: BrainEngine) => Promise<void>): Promise<void> {
   const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
   const engine = new PGLiteEngine();
   await engine.connect({});
@@ -34,12 +37,12 @@ async function withMemoryFixture(fn: (engine: any) => Promise<void>): Promise<vo
   finally { await engine.disconnect(); }
 }
 
-async function makeSource(engine: any, sourceId: string): Promise<void> {
+async function makeSource(engine: BrainEngine, sourceId: string): Promise<void> {
   await engine.executeRaw('INSERT INTO sources (id, name) VALUES ($1, $1) ON CONFLICT (id) DO NOTHING', [sourceId]);
 }
 
 async function makePage(
-  engine: any,
+  engine: BrainEngine,
   slug: string,
   opts: { sourceId?: string; type?: string; frontmatter?: Record<string, unknown> } = {},
 ): Promise<number> {
@@ -57,19 +60,37 @@ async function makePage(
   return Number(row.id);
 }
 
-function params(pageSlug: string, sourcePageId: number, extra: Record<string, unknown> = {}) {
+function params(pageSlug: string, sourcePageId: number, extra: Partial<AddEventEntryParams> = {}): AddEventEntryParams {
   return { page_slug: pageSlug, date: '2026-04-15', summary: 'A fixture event', source_page_id: sourcePageId, ...extra };
 }
 
-async function rowCount(engine: any, pageSlug: string, sourceId = 'default'): Promise<number> {
+async function rowCount(engine: BrainEngine, pageSlug: string, sourceId = 'default'): Promise<number> {
   const [row] = await engine.executeRaw<{ n: number }>(
     'SELECT count(*)::int AS n FROM timeline_entries WHERE page_id=(SELECT id FROM pages WHERE source_id=$1 AND slug=$2)',
     [sourceId, pageSlug]);
   return Number(row?.n ?? 0);
 }
 
+async function expectNoWrite(
+  engine: BrainEngine,
+  input: AddEventEntryParams,
+  targetSlug: string,
+  code: string,
+  targetSourceId = 'default',
+): Promise<void> {
+  const before = await rowCount(engine, targetSlug, targetSourceId);
+  const result = await engine.addEventEntry(input, context());
+  expectHold(result, code);
+  expect(await rowCount(engine, targetSlug, targetSourceId)).toBe(before);
+}
+
 function expectHold(result: unknown, code: string): void {
   expect(result).toHaveProperty('code', code);
+}
+
+function expectWrite(result: AddEventEntryResult): asserts result is AddEventEntryWrite {
+  expect(result).not.toHaveProperty('code');
+  if ('code' in result) throw new Error(`expected an event-entry write, received ${result.code}`);
 }
 
 describe('addEventEntry runtime acceptance checks', () => {
@@ -80,6 +101,7 @@ describe('addEventEntry runtime acceptance checks', () => {
       await makePage(engine, 'people/target');
 
       const first = await engine.addEventEntry({ ...params('people/target', sourcePageId, { event_page_id: eventPageId }), summary: 'First fixture event' }, context());
+      expectWrite(first);
       expect(first).toMatchObject({ inserted: true, source_page_id: sourcePageId, event_page_id: eventPageId });
       const [stored] = await engine.executeRaw<{ source_page_id: number; event_page_id: number | null }>(
         'SELECT source_page_id::int AS source_page_id, event_page_id::int AS event_page_id FROM timeline_entries WHERE id=$1', [first.id]);
@@ -88,14 +110,19 @@ describe('addEventEntry runtime acceptance checks', () => {
       expect(readback.some((entry: { id: number }) => entry.id === first.id)).toBe(true);
 
       const repeat = await engine.addEventEntry({ ...params('people/target', sourcePageId, { event_page_id: eventPageId }), summary: 'First fixture event' }, context());
+      expectWrite(repeat);
       expect(repeat).toMatchObject({ inserted: false, id: first.id });
 
       const concurrent = await Promise.all([
         engine.addEventEntry({ ...params('people/target', sourcePageId), summary: 'Concurrent fixture event' }, context()),
         engine.addEventEntry({ ...params('people/target', sourcePageId), summary: 'Concurrent fixture event' }, context()),
       ]);
-      expect(concurrent.map((row: { inserted: boolean }) => row.inserted).filter(Boolean)).toHaveLength(1);
-      expect(concurrent[0].id).toBe(concurrent[1].id);
+      const concurrentWrites = concurrent.map(result => {
+        expectWrite(result);
+        return result;
+      });
+      expect(concurrentWrites.map(row => row.inserted).filter(Boolean)).toHaveLength(1);
+      expect(concurrentWrites[0].id).toBe(concurrentWrites[1].id);
       await engine.addEventEntry({ ...params('people/target', sourcePageId), summary: 'Distinct fixture event A' }, context());
       await engine.addEventEntry({ ...params('people/target', sourcePageId), summary: 'Distinct fixture event B' }, context());
       expect(await rowCount(engine, 'people/target')).toBe(4);
@@ -107,12 +134,8 @@ describe('addEventEntry runtime acceptance checks', () => {
       const sourcePageId = await makePage(engine, 'notes/valid-source');
       const eventPageId = await makePage(engine, 'events/valid-event', { type: 'event' });
       await makePage(engine, 'people/hold-target');
-      const assertNoWrite = async (input: Record<string, unknown>, code: string) => {
-        const before = await rowCount(engine, 'people/hold-target');
-        const result = await engine.addEventEntry(input, context());
-        expectHold(result, code);
-        expect(await rowCount(engine, 'people/hold-target')).toBe(before);
-      };
+      const assertNoWrite = async (input: AddEventEntryParams, code: string) =>
+        expectNoWrite(engine, input, 'people/hold-target', code);
 
       await assertNoWrite(params('people/hold-target', 2_000_000_000), 'source_missing');
       await assertNoWrite(params('people/no-such-target', sourcePageId), 'page_missing');
@@ -140,12 +163,10 @@ describe('addEventEntry runtime acceptance checks', () => {
       await makePage(engine, publicTarget);
 
       const refused = async (slug: string, code = 'private_source_refused', target = publicTarget, sourceId = 'default') => {
-        const sourceIdValue = await engine.executeRaw<{ id: number }>(
+        const [sourcePage] = await engine.executeRaw<{ id: number }>(
           'SELECT id::int AS id FROM pages WHERE source_id=$1 AND slug=$2', [sourceId, slug]);
-        const before = await rowCount(engine, target, sourceId === 'owner-only-test' ? sourceId : 'default');
-        const result = await engine.addEventEntry(params(target, Number(sourceIdValue[0]!.id), { source_id: sourceId }), context());
-        expectHold(result, code);
-        expect(await rowCount(engine, target, sourceId === 'owner-only-test' ? sourceId : 'default')).toBe(before);
+        if (!sourcePage) throw new Error(`fixture source page missing: ${sourceId}/${slug}`);
+        await expectNoWrite(engine, params(target, Number(sourcePage.id), { source_id: sourceId }), target, code, sourceId);
       };
 
       await makePage(engine, 'notes/private-input', { frontmatter: { visibility: 'private' } });
@@ -178,7 +199,25 @@ describe('addEventEntry runtime acceptance checks', () => {
       const wideReadersId = await makePage(engine, 'notes/readers-alice-bob', { frontmatter: { readable_by: ['alice-example', 'bob-example'] } });
       await makePage(engine, 'public/readers-alice-target', { frontmatter: { readable_by: ['alice-example'] } });
       const allowedReaders = await engine.addEventEntry(params('public/readers-alice-target', wideReadersId), context());
+      expectWrite(allowedReaders);
       expect(allowedReaders).toHaveProperty('inserted', true);
+
+      const malformedReaders = await makePage(engine, 'notes/readers-malformed', { frontmatter: { readable_by: [42] } });
+      await expectNoWrite(engine, params(publicTarget, malformedReaders), publicTarget, 'private_source_refused');
+      const nobodyReaders = await makePage(engine, 'notes/readers-nobody', { frontmatter: { readable_by: ['!nobody'] } });
+      await expectNoWrite(engine, params(publicTarget, nobodyReaders), publicTarget, 'private_source_refused');
+
+      const nullReaderColumn = await makePage(engine, 'notes/readers-null-column', { frontmatter: { readable_by: ['alice-example'] } });
+      await engine.executeRaw('ALTER TABLE pages DISABLE TRIGGER pages_access_derive_readers');
+      try {
+        await engine.executeRaw('UPDATE pages SET page_readers=NULL WHERE id=$1', [nullReaderColumn]);
+      } finally {
+        await engine.executeRaw('ALTER TABLE pages ENABLE TRIGGER pages_access_derive_readers');
+      }
+      const [legacyReaders] = await engine.executeRaw<{ has_readable_by: boolean; page_readers: string[] | null }>(
+        "SELECT frontmatter ? 'readable_by' AS has_readable_by, page_readers FROM pages WHERE id=$1", [nullReaderColumn]);
+      expect(legacyReaders).toEqual({ has_readable_by: true, page_readers: null });
+      await expectNoWrite(engine, params(publicTarget, nullReaderColumn), publicTarget, 'private_source_refused');
 
       const openSource = await makePage(engine, 'notes/open-for-event');
       const restrictedEvent = await makePage(engine, 'events/readers-restricted', { type: 'event', frontmatter: { readable_by: ['alice-example'] } });
@@ -192,6 +231,18 @@ describe('addEventEntry runtime acceptance checks', () => {
       await engine.executeRaw(`INSERT INTO access_rules(source_id,rule_id,prefix,readable_by,revision)
         VALUES ('default','base','notes/','{member:alice-example}',1), ('default','narrow','notes/narrow/','{member:alice-example}',1)
         ON CONFLICT (source_id,rule_id) DO NOTHING`);
+
+      await engine.executeRaw(`INSERT INTO access_pending_coverage(source_id,prefix,reason)
+        VALUES ('default','pending/','pending'), ('default','invalid/','invalid')
+        ON CONFLICT (source_id,prefix,reason) DO NOTHING`);
+      for (const slug of ['pending/source', 'invalid/source']) {
+        const restrictedSource = await makePage(engine, slug);
+        const [rules] = await engine.executeRaw<{ folder_rule_ids: string[] | null }>(
+          'SELECT folder_rule_ids FROM pages WHERE id=$1', [restrictedSource]);
+        expect(rules?.folder_rule_ids).toBeNull();
+        await expectNoWrite(engine, params(publicTarget, restrictedSource), publicTarget, 'private_source_refused');
+      }
+
       const folderSource = await makePage(engine, 'notes/folder-source');
       await makePage(engine, 'public/folder-unrestricted-target');
       const folderHold = await engine.addEventEntry(params('public/folder-unrestricted-target', folderSource), context());
@@ -199,7 +250,68 @@ describe('addEventEntry runtime acceptance checks', () => {
       expect(await rowCount(engine, 'public/folder-unrestricted-target')).toBe(0);
       await makePage(engine, 'notes/narrow/folder-target');
       const folderSubset = await engine.addEventEntry(params('notes/narrow/folder-target', folderSource), context());
+      expectWrite(folderSubset);
       expect(folderSubset).toHaveProperty('inserted', true);
+
+      const unrestrictedEventSource = await makePage(engine, 'public/unrestricted-event-source');
+      const folderRestrictedEvent = await makePage(engine, 'notes/narrow/folder-restricted-event', { type: 'event' });
+      const folderRestrictedEventTarget = 'public/folder-restricted-event-target';
+      await makePage(engine, folderRestrictedEventTarget);
+      await expectNoWrite(engine, params(folderRestrictedEventTarget, unrestrictedEventSource, { event_page_id: folderRestrictedEvent }),
+        folderRestrictedEventTarget, 'private_source_refused');
+
+      const unionEvent = await makePage(engine, 'notes/narrow/folder-union-event', { type: 'event' });
+      const unionTarget = 'notes/narrow/folder-union-target';
+      await makePage(engine, unionTarget);
+      const [sourceRuleRow] = await engine.executeRaw<{ folder_rule_ids: string[] | null }>(
+        'SELECT folder_rule_ids FROM pages WHERE id=$1', [folderSource]);
+      const [eventRuleRow] = await engine.executeRaw<{ folder_rule_ids: string[] | null }>(
+        'SELECT folder_rule_ids FROM pages WHERE id=$1', [unionEvent]);
+      const [targetRuleRow] = await engine.executeRaw<{ folder_rule_ids: string[] | null }>(
+        'SELECT folder_rule_ids FROM pages WHERE source_id=$1 AND slug=$2', ['default', unionTarget]);
+      expect(sourceRuleRow?.folder_rule_ids).toEqual(['default:base']);
+      expect(eventRuleRow?.folder_rule_ids).toEqual(['default:base', 'default:narrow']);
+      expect(targetRuleRow?.folder_rule_ids).toEqual(['default:base', 'default:narrow']);
+      const unionAllowed = await engine.addEventEntry(
+        { ...params(unionTarget, folderSource, { event_page_id: unionEvent }), summary: 'Folder union covered' }, context());
+      expectWrite(unionAllowed);
+      expect(unionAllowed.inserted).toBe(true);
+      expect(await rowCount(engine, unionTarget)).toBe(1);
+
+      const widerUnionTarget = 'notes/folder-union-wider-target';
+      await makePage(engine, widerUnionTarget);
+      await expectNoWrite(engine,
+        { ...params(widerUnionTarget, folderSource, { event_page_id: unionEvent }), date: '2026-04-16' },
+        widerUnionTarget, 'private_source_refused');
+
+      await engine.executeRaw('SELECT gbrain_owner_only_hold()');
+      const ownerOnlyOrigin = await makePage(engine, 'public/owner-only-origin');
+      await engine.executeRaw("INSERT INTO owner_only_marks(row_table,row_id) VALUES ('pages',$1) ON CONFLICT DO NOTHING", [String(ownerOnlyOrigin)]);
+
+      const markedSource = await makePage(engine, 'public/owner-only-marked-source');
+      await engine.executeRaw("INSERT INTO owner_only_marks(row_table,row_id) VALUES ('pages',$1) ON CONFLICT DO NOTHING", [String(markedSource)]);
+      await expectNoWrite(engine, params(publicTarget, markedSource), publicTarget, 'private_source_refused');
+
+      const ownerEventSource = await makePage(engine, 'public/owner-only-event-source');
+      const markedEvent = await makePage(engine, 'events/owner-only-marked-event', { type: 'event' });
+      await engine.executeRaw("INSERT INTO owner_only_marks(row_table,row_id) VALUES ('pages',$1) ON CONFLICT DO NOTHING", [String(markedEvent)]);
+      await expectNoWrite(engine, params(publicTarget, ownerEventSource, { event_page_id: markedEvent }), publicTarget, 'private_source_refused');
+
+      const lineageSource = await makePage(engine, 'public/owner-only-lineage-source');
+      await engine.executeRaw(`INSERT INTO derivation_inputs(derived_table,derived_id,input_table,input_id,source_id)
+        VALUES ('pages',$1,'pages',$2,'default')`, [String(lineageSource), String(ownerOnlyOrigin)]);
+      const [sourceLineage] = await engine.executeRaw<{ owner_only: boolean }>(
+        "SELECT gbrain_owner_only_lineage('pages',$1::bigint) AS owner_only", [lineageSource]);
+      expect(sourceLineage?.owner_only).toBe(true);
+      await expectNoWrite(engine, params(publicTarget, lineageSource), publicTarget, 'private_source_refused');
+
+      const lineageEvent = await makePage(engine, 'events/owner-only-lineage-event', { type: 'event' });
+      await engine.executeRaw(`INSERT INTO derivation_inputs(derived_table,derived_id,input_table,input_id,source_id)
+        VALUES ('pages',$1,'pages',$2,'default')`, [String(lineageEvent), String(ownerOnlyOrigin)]);
+      const [eventLineage] = await engine.executeRaw<{ owner_only: boolean }>(
+        "SELECT gbrain_owner_only_lineage('pages',$1::bigint) AS owner_only", [lineageEvent]);
+      expect(eventLineage?.owner_only).toBe(true);
+      await expectNoWrite(engine, params(publicTarget, ownerEventSource, { event_page_id: lineageEvent }), publicTarget, 'private_source_refused');
 
       const otherSource = 'add-event-cross-source';
       await makeSource(engine, otherSource);
@@ -257,6 +369,8 @@ describe('addEventEntry runtime acceptance checks', () => {
       const managedContext = context(true, 'add-event-managed');
       await engine.executeRaw('UPDATE persistence_brain SET enabled=true WHERE singleton=1');
       const managed = await engine.addEventEntry(params('people/managed-attribution-target', sourcePageId), managedContext);
+      expectWrite(unmanaged);
+      expectWrite(managed);
 
       for (const [result, ctx] of [[unmanaged, unmanagedContext], [managed, managedContext]] as const) {
         const [row] = await engine.executeRaw<{

@@ -8185,7 +8185,7 @@
         "kind": "variable",
         "name": "EVIDENCE_OMISSION",
         "signature": [
-          "\"\\n\\n[\u2026]\\n\\n\""
+          "\"\\n\\n[…]\\n\\n\""
         ]
       },
       {
