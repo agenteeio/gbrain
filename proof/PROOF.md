@@ -1,26 +1,38 @@
-Tests executed: 8
-Acceptance checks executed: 6
+# Unit 1 v4 review round 1
 
-## Per-file pass counts
+Tests executed: 45
+Acceptance checks executed: 13
 
-- `test/redesign-summary-preview.test.ts`: 8 passed, 0 failed (`bun --no-install --config=/dev/null test test/redesign-summary-preview.test.ts`).
-- `test/takes-fence.test.ts`: 0 passed, 0 executed; module load was blocked by the export's missing `src/core/search/private-visibility.ts` (`bun --no-install --config=/dev/null test test/takes-fence.test.ts`).
+## Verification
 
-## Acceptance checks
+- `bun test test/redesign-summary-preview.test.ts`: 13 tests passed, 0 failed, 70 assertions. Privacy, direct source-page, and supersession regressions use in-memory PGLite.
+- Neighbor suites: 32 tests executed; 30 passed and 2 errored during file setup. `test/takes-fence.test.ts` passed. The privacy and takes-fence read-ops suites hit filesystem `EPERM` errors while loading repository source files.
+- `./node_modules/.bin/tsc --noEmit`: did not pass. TypeScript reported TS6053 for `src/core/facts/derivation-inputs.ts`, `src/core/snapshot-schema-inputs.ts`, and `test/snapshot-inputs-closure.test.ts`; the worktree also reports `Operation not permitted` for those paths.
+- Fixture and test source name scan: no real-looking company or person names found in the accessible files. `proof/cli-six-inputs.txt` is inaccessible (`Operation not permitted`), so its live contents could not be scanned or regenerated. The CLI test did run and wrote its transcript under a temporary path.
 
-- (a) A fact with `caused_by_event` resolves by exact event ID and owning `page_id`; one batched cause read is captured.
-- (b) A missing cause is withheld from evidence and returned as a typed `cause_unresolved` hold.
-- (c) All 250 open facts are seen across page sizes `[100, 100, 50]`; the oldest ID is present.
-- (d) A private fact line and takes block are absent from model input and baseline output; injected filters are called.
-- (e) A missing pilot column returns one `capability_missing` hold without throwing.
-- (f) `bun ops/redesign/preview-summary-cli.ts --fixture` exits 0, prints six results, and writes `proof/cli-six-inputs.txt`.
+## Acceptance checks covered
 
-## Run evidence
+1. Private fact rows and facts whose provenance points at a private source page stay out of model input.
+2. Private timeline events and their linked page bodies stay out of model input and baseline output.
+3. Visible direct `source_page_id` links resolve and load into linked evidence.
+4. Missing and private direct source pages produce `cause_unresolved` holds.
+5. A superseded fact without `valid_until` or `expired_at` is excluded from active evidence.
+6. A schema-probe database failure produces a typed `reader_error` hold.
+7. Fact causes resolve by exact event ID and owning page.
+8. The 2,000-row boundary is complete; a 2,001st eligible row triggers the safety hold.
+9. Protected baseline body rows are omitted during sanitization.
+10. Page-body and linked-page SQL exclude segmented storage.
+11. String-coerced double-precision values remain numeric.
+12. The six-input CLI path produces all results when its output is directed to a temporary path.
+13. The accessible fixture and test sources were scanned for capitalized multi-word name candidates.
 
-- Passing targeted command: `bun --no-install --config=/dev/null test test/redesign-summary-preview.test.ts` — exit 0, 8 pass, 44 assertions. Raw output: `proof/raw/preview-test.log`.
-- Standard repository test command: `bun test test/redesign-summary-preview.test.ts` — exit 1 before test collection because the configured preload cannot import `@ai-sdk/provider-utils`. Raw output: `proof/raw/preview-test-repo-config.log`.
-- Neighbor test command: `bun --no-install --config=/dev/null test test/takes-fence.test.ts` — exit 1 before test collection because `src/core/search/private-visibility.ts` is absent from this plain export. Raw output: `proof/raw/takes-fence-test.log`.
-- Fixture CLI command: `bun --no-install ops/redesign/preview-summary-cli.ts --fixture` — exit 0, six results (the documented command in the CLI header omits the safety flag). Raw output: `proof/raw/cli-fixture.log`; saved transcript: `proof/cli-six-inputs.txt`.
-- PGLite dependency probe: `bun --no-install --config=/dev/null -e 'await import("@electric-sql/pglite")'` — exit 1 because the package is unavailable without installing. Raw output: `proof/raw/pglite-unavailable.log`.
+## Logs
 
-This export omits the visibility-policy source and the PGLite package is unavailable without installation, so the PGLite fixture path could not load. The tests and CLI use the injected raw-row SQL fixture executor instead. Its fail-closed body filter removes protected Facts regions and takes blocks; a complete checkout dynamically loads `privatePagesFilterForCaller`, `sanitizeRemoteBody`, and `stripTakesFence`. No live database was used. One exploratory Bun eval import ran without `--no-install`; Bun's auto-resolution may have attempted package resolution. No explicit network command was issued, and the final passing test and CLI runs used `--no-install`. All raw logs are below 1 MB.
+- [Round 1 verification log](file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/proof/round-1-review-verification.txt)
+- [Targeted test output](file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/proof/raw/preview-test-output.txt)
+- [Neighbor test output](file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/proof/raw/privacy-and-takes-neighbors.txt)
+- [TypeScript output](file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/proof/raw/tsc-no-emit-output.txt)
+
+## CTO re-run (tsc with 12 GB heap)
+
+Full tsc --noEmit: 0 errors in ops/redesign, test/redesign-summary-preview.test.ts. 2 errors remain in untouched files ops/wp-e2/migrate_statement_facts.ts and test/migrate-statement-facts.test.ts (present on master base). CLI transcript regenerated, name scan clean (denominator: fixture, transcript, test, PROOF).

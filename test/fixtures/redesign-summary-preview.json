@@ -26,9 +26,9 @@
       "deleted_at": null,
       "knowledge_revision": "00000000-0000-4000-8000-000000000001",
       "body_storage": "inline",
-      "source_path": "/synthetic/kitarino.md",
+      "source_path": "/synthetic/pilot-a.md",
       "visibility": "world",
-      "raw_marker": "full-page-only-kitarino"
+      "raw_marker": "full-page-only-pilot-a"
     },
     {
       "id": 1001,
@@ -37,7 +37,7 @@
       "type": "client",
       "title": "Pilot B",
       "compiled_truth": "Current summary: account review is underway.",
-      "timeline": "legacy luminair timeline",
+      "timeline": "legacy pilot-b timeline",
       "frontmatter": {
         "internal_fixture_note": "must not leak"
       },
@@ -47,9 +47,9 @@
       "deleted_at": null,
       "knowledge_revision": "00000000-0000-4000-8000-000000000002",
       "body_storage": "inline",
-      "source_path": "/synthetic/luminair.md",
+      "source_path": "/synthetic/pilot-b.md",
       "visibility": "world",
-      "raw_marker": "full-page-only-luminair"
+      "raw_marker": "full-page-only-pilot-b"
     },
     {
       "id": 1002,
@@ -58,7 +58,7 @@
       "type": "client",
       "title": "Pilot C",
       "compiled_truth": "Current summary: a human update is needed.",
-      "timeline": "legacy buerklin timeline",
+      "timeline": "legacy pilot-c timeline",
       "frontmatter": {},
       "content_hash": "bh-1002",
       "created_at": "2025-01-01T00:00:00Z",
@@ -67,7 +67,7 @@
       "knowledge_revision": "00000000-0000-4000-8000-000000000003",
       "body_storage": "inline",
       "visibility": "world",
-      "raw_marker": "full-page-only-buerklin"
+      "raw_marker": "full-page-only-pilot-c"
     },
     {
       "id": 1003,
@@ -94,7 +94,7 @@
       "type": "client",
       "title": "Pilot E",
       "compiled_truth": "Current summary: review follows the signed handover.",
-      "timeline": "legacy bits timeline",
+      "timeline": "legacy pilot-e timeline",
       "frontmatter": {},
       "content_hash": "bb-1004",
       "created_at": "2025-01-01T00:00:00Z",
@@ -103,7 +103,7 @@
       "knowledge_revision": "00000000-0000-4000-8000-000000000005",
       "body_storage": "inline",
       "visibility": "world",
-      "raw_marker": "full-page-only-bits"
+      "raw_marker": "full-page-only-pilot-e"
     },
     {
       "id": 1005,
@@ -112,7 +112,7 @@
       "type": "client",
       "title": "Pilot F",
       "compiled_truth": "Current summary: one historical change is under review.",
-      "timeline": "legacy jhc timeline",
+      "timeline": "legacy pilot-f timeline",
       "frontmatter": {},
       "content_hash": "jh-1005",
       "created_at": "2025-01-01T00:00:00Z",
@@ -121,7 +121,7 @@
       "knowledge_revision": "00000000-0000-4000-8000-000000000006",
       "body_storage": "inline",
       "visibility": "world",
-      "raw_marker": "full-page-only-jhc"
+      "raw_marker": "full-page-only-pilot-f"
     },
     {
       "id": 1999,
@@ -159,7 +159,7 @@
       "knowledge_revision": "00000000-0000-4000-8000-000000000008",
       "body_storage": "inline",
       "visibility": "world",
-      "raw_marker": "full-event-page-only-kitarino"
+      "raw_marker": "full-event-page-only-pilot-a"
     },
     {
       "id": 3002,
@@ -282,7 +282,7 @@
       "claim_value": null,
       "claim_unit": null,
       "claim_period": null,
-      "raw_marker": "full-fact-only-kitarino",
+      "raw_marker": "full-fact-only-pilot-a",
       "caused_by_event": 7,
       "source_page_id": 3001
     },
@@ -434,7 +434,7 @@
       "source": "fixture",
       "created_at": "2026-01-01T00:00:00Z",
       "attributed_to": "assistant",
-      "raw_marker": "full-fact-only-luminair",
+      "raw_marker": "full-fact-only-pilot-b",
       "caused_by_event": 31,
       "source_page_id": 3001
     },
@@ -476,7 +476,7 @@
       "claim_value": 4,
       "claim_unit": "cases",
       "claim_period": "2025-12",
-      "raw_marker": "full-fact-only-jhc",
+      "raw_marker": "full-fact-only-pilot-f",
       "caused_by_event": 999,
       "source_page_id": 3002
     },
@@ -508,7 +508,7 @@
       "event_page_id": 3001,
       "trust_tier": "operator_curated",
       "visibility": "world",
-      "raw_marker": "full-event-only-kitarino",
+      "raw_marker": "full-event-only-pilot-a",
       "source_page_id": 3001
     },
     {
@@ -521,7 +521,7 @@
       "event_page_id": null,
       "trust_tier": "operator_curated",
       "visibility": "world",
-      "raw_marker": "full-event-only-luminair",
+      "raw_marker": "full-event-only-pilot-b",
       "source_page_id": null
     },
     {
@@ -547,7 +547,7 @@
       "event_page_id": null,
       "trust_tier": "operator_curated",
       "visibility": "world",
-      "raw_marker": "full-event-only-bits",
+      "raw_marker": "full-event-only-pilot-e",
       "source_page_id": null
     },
     {

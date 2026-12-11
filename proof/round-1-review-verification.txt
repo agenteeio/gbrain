@@ -1,0 +1,97 @@
+Tests executed: 45
+Acceptance checks executed: 13
+
+Targeted redesign preview test command: bun test test/redesign-summary-preview.test.ts
+bun test v1.4.4 (38afee6c8)
+
+test/redesign-summary-preview.test.ts:
+(pass) read-only summary preview v4 > private source and timeline event pages never reach baseline, model input, or linked evidence in PGLite [87.03ms]
+(pass) read-only summary preview v4 > holds missing and private direct source pages and admits visible direct source pages in PGLite [30.68ms]
+(pass) read-only summary preview v4 > does not admit a superseded fact when no end timestamp was stored in PGLite [22.55ms]
+(pass) read-only summary preview v4 > reports schema probe database errors as a typed reader_error hold [6.14ms]
+(pass) read-only summary preview v4 > resolves a fact cause by exact event ID and owning page in one batch read [1.73ms]
+(pass) read-only summary preview v4 > holds a fact whose cause ID is missing or belongs to another page [1.50ms]
+(pass) read-only summary preview v4 > reads 250 open facts in three producer-sized pages and records page counts [1.56ms]
+(pass) read-only summary preview v4 > confirms exactly 2,000 facts are complete at the page cap [5.18ms]
+(pass) read-only summary preview v4 > holds the whole input at the 20-page safety cap instead of summarizing a partial read [5.63ms]
+(pass) read-only summary preview v4 > filters protected body text from baseline and model payload, with injectable filters [1.26ms]
+(pass) read-only summary preview v4 > returns one typed capability hold for an executor missing pilot pointer columns [0.52ms]
+(pass) read-only summary preview v4 > normalizes offset-equivalent cutoffs and binds the same UTC instant in SQL [1.03ms]
+(pass) read-only summary preview v4 > preserves typed citations and the six-input --fixture CLI transcript [731.74ms]
+[redesign-summary-preview] assertions=70
+
+ 13 pass
+ 0 fail
+ 70 expect() calls
+Ran 13 tests across 1 file. [2.15s]
+
+
+Neighbor test command: bun test test/private-visibility.test.ts test/takes-fence.test.ts test/takes-fence-read-ops.test.ts
+bun test v1.4.4 (38afee6c8)
+
+test/private-visibility.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+error: EPERM reading "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/src/core/snapshot-schema-inputs.ts"
+-------------------------------
+
+
+test/takes-fence.test.ts:
+(pass) parseTakesFence > parses canonical-form table [1.07ms]
+(pass) parseTakesFence > strikethrough → active=false; claim text stripped [0.15ms]
+(pass) parseTakesFence > date range splits into since + until [0.10ms]
+(pass) parseTakesFence > returns empty + no warnings when no fence present [0.03ms]
+(pass) parseTakesFence > warns TAKES_FENCE_NEAR_MISS on the two-dash comment form [0.03ms]
+(pass) parseTakesFence > no near-miss warning for prose that merely mentions takes [0.02ms]
+(pass) parseTakesFence > warns on unbalanced fence (missing end) [0.04ms]
+(pass) parseTakesFence > skips malformed rows + records TAKES_TABLE_MALFORMED warnings [0.07ms]
+(pass) parseTakesFence > flags TAKES_ROW_NUM_COLLISION on duplicate row_num [0.05ms]
+(pass) renderTakesFence > a struck multiline take stays inactive after a round trip [0.20ms]
+(pass) renderTakesFence > round-trips a multiline take claim without warnings [0.08ms]
+(pass) renderTakesFence > round-trip preserves all fields [0.12ms]
+(pass) upsertTakeRow > appends to existing fence at next row_num [1.14ms]
+(pass) upsertTakeRow > creates a new Takes section when no fence exists [0.08ms]
+(pass) upsertTakeRow > row_num is monotonic — never reuses gaps [0.14ms]
+(pass) supersedeRow > strikes old row + appends new at end [0.26ms]
+(pass) supersedeRow > throws when target row not found [0.14ms]
+(pass) stripTakesFence > removes the fence block from the body (privacy fix) [0.11ms]
+(pass) stripTakesFence > returns body unchanged when no fence present [0.02ms]
+(pass) v0.30.0 resolution columns > parses v0.30-shape fence: resolved row has resolution fields populated [0.07ms]
+(pass) v0.30.0 resolution columns > parses v0.30-shape fence: unresolved row has resolution fields undefined [0.03ms]
+(pass) v0.30.0 resolution columns > renderer: page with no resolved rows keeps narrow 7-column shape [0.05ms]
+(pass) v0.30.0 resolution columns > renderer: blank line between the begin marker and the header — GFM/Obsidian need it to render a table (#4615) [0.09ms]
+(pass) v0.30.0 resolution columns > renderer: any resolved row triggers wide 13-column shape [0.04ms]
+(pass) v0.30.0 resolution columns > REGRESSION (codex F3): round-trip preserves resolution fields on a resolved row [0.08ms]
+(pass) v0.30.0 resolution columns > REGRESSION (codex F3): updating an unrelated row preserves resolution on the resolved row [0.08ms]
+(pass) v0.30.0 resolution columns > REGRESSION: parsing a v0.28-shape fence (no resolution columns) round-trips byte-identical narrow shape [0.07ms]
+(pass) v0.30.0 resolution columns > partial quality renders + parses correctly (outcome left empty) [0.05ms]
+(pass) v0.30.0 resolution columns > upsertTakeRow on a page with resolved rows preserves the resolution + uses wide shape [0.17ms]
+(pass) v0.30.0 resolution columns > supersedeRow preserves resolution on the row being struck through [0.15ms]
+
+test/takes-fence-read-ops.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+-------------------------------
+
+
+2 tests failed:
+
+ 30 pass
+ 2 fail
+ 2 errors
+ 146 expect() calls
+Ran 32 tests across 3 files. [273.00ms]
+
+
+TypeScript command: ./node_modules/.bin/tsc --noEmit
+error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/src/core/facts/derivation-inputs.ts' not found.
+  The file is in the program because:
+    Matched by include pattern 'src' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/tsconfig.json'
+error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/src/core/snapshot-schema-inputs.ts' not found.
+  The file is in the program because:
+    Matched by include pattern 'src' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/tsconfig.json'
+error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/test/snapshot-inputs-closure.test.ts' not found.
+  The file is in the program because:
+    Matched by include pattern 'test' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/tsconfig.json'

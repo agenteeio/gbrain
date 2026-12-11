@@ -1,15 +1,65 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { PGlite } from '@electric-sql/pglite';
+import { vector } from '@electric-sql/pglite/vector';
+import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
+import { PGLITE_SCHEMA_SQL } from '../src/core/pglite-schema.ts';
+import type { SqlExecutor } from '../src/core/engine-sql/executor.ts';
 import { createPreviewFixtureExecutor, type SummaryPreviewFixture } from '../ops/redesign/fixture-sql-executor.ts';
 import { runPreviewFixture } from '../ops/redesign/preview-summary-cli.ts';
 import { createSqlPreviewReader, readEvidence } from '../ops/redesign/preview-summary-reader.ts';
 import { runSummaryPreview, type SummaryPreviewModelRequest } from '../ops/redesign/preview-summary.ts';
+import { withCallerAccess } from '../src/core/search/private-visibility.ts';
 
 const FIXTURE_PATH = fileURLToPath(new URL('./fixtures/redesign-summary-preview.json', import.meta.url));
-const TRANSCRIPT_PATH = fileURLToPath(new URL('../proof/cli-six-inputs.txt', import.meta.url));
+const CLI_PATH = fileURLToPath(new URL('../ops/redesign/preview-summary-cli.ts', import.meta.url));
+const TEMP_ROOT = mkdtempSync(join(tmpdir(), 'gbrain-redesign-summary-preview-'));
+const TRANSCRIPT_PATH = join(TEMP_ROOT, 'proof', 'cli-six-inputs.txt');
 let assertions = 0;
+let pglite: PGlite | undefined;
+let pgliteExecutor: SqlExecutor | undefined;
+
+const TEST_ONLY_COLUMN_DDL = [
+  `CREATE TABLE IF NOT EXISTS facts (
+    id BIGSERIAL PRIMARY KEY, source_id TEXT NOT NULL DEFAULT 'default', entity_slug TEXT, fact TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'state', source TEXT NOT NULL DEFAULT '', visibility TEXT NOT NULL DEFAULT 'world',
+    notability TEXT NOT NULL DEFAULT 'low', valid_from TIMESTAMPTZ NOT NULL DEFAULT now(), valid_until TIMESTAMPTZ,
+    expired_at TIMESTAMPTZ, source_markdown_slug TEXT, row_num INTEGER, trust_tier TEXT NOT NULL DEFAULT 'human_written'
+  )`,
+  "ALTER TABLE pages ADD COLUMN IF NOT EXISTS body_storage TEXT NOT NULL DEFAULT 'inline'",
+  'ALTER TABLE pages ADD COLUMN IF NOT EXISTS page_readers TEXT[]',
+  'ALTER TABLE pages ADD COLUMN IF NOT EXISTS folder_rule_ids TEXT[]',
+  "ALTER TABLE pages ADD COLUMN IF NOT EXISTS trust_tier TEXT NOT NULL DEFAULT 'human_written'",
+  'CREATE TABLE IF NOT EXISTS slug_rename_history (source_id TEXT, old_slug TEXT, new_slug TEXT)',
+  'CREATE TABLE IF NOT EXISTS trust_proposals (target_table TEXT, target_id BIGINT, related_table TEXT, related_id BIGINT, action TEXT, before_state JSONB)',
+  'CREATE OR REPLACE FUNCTION gbrain_fact_fingerprint(TEXT) RETURNS TEXT LANGUAGE SQL IMMUTABLE AS $$ SELECT md5($1) $$',
+  'CREATE OR REPLACE FUNCTION gbrain_access_folder_rules(TEXT, TEXT) RETURNS TEXT[] LANGUAGE SQL IMMUTABLE AS $$ SELECT ARRAY[]::TEXT[] $$',
+  'CREATE OR REPLACE FUNCTION gbrain_access_pending_covers(TEXT, TEXT) RETURNS BOOLEAN LANGUAGE SQL IMMUTABLE AS $$ SELECT FALSE $$',
+  'ALTER TABLE facts ADD COLUMN IF NOT EXISTS source_page_id INTEGER',
+  'ALTER TABLE facts ADD COLUMN IF NOT EXISTS caused_by_event INTEGER',
+  'ALTER TABLE facts ADD COLUMN IF NOT EXISTS caused_by_task_id INTEGER',
+  'ALTER TABLE facts ADD COLUMN IF NOT EXISTS event_type TEXT',
+  'ALTER TABLE facts ADD COLUMN IF NOT EXISTS superseded_by BIGINT',
+  'ALTER TABLE facts ADD COLUMN IF NOT EXISTS attributed_to TEXT',
+  'ALTER TABLE facts ADD COLUMN IF NOT EXISTS claim_metric TEXT',
+  'ALTER TABLE facts ADD COLUMN IF NOT EXISTS claim_value DOUBLE PRECISION',
+  'ALTER TABLE facts ADD COLUMN IF NOT EXISTS claim_unit TEXT',
+  'ALTER TABLE facts ADD COLUMN IF NOT EXISTS claim_period TEXT',
+  'ALTER TABLE timeline_entries ADD COLUMN IF NOT EXISTS event_page_id INTEGER',
+  'ALTER TABLE timeline_entries ADD COLUMN IF NOT EXISTS source_page_id INTEGER',
+];
+
+beforeAll(async () => {
+  pglite = new PGlite({ extensions: { vector, pg_trgm } });
+  await pglite.exec(PGLITE_SCHEMA_SQL);
+  for (const ddl of TEST_ONLY_COLUMN_DDL) await pglite.exec(ddl);
+  pgliteExecutor = createPgliteSqlExecutor(pglite);
+}, 120_000);
 
 function check(value: unknown, message: string): asserts value {
   assertions++;
@@ -25,6 +75,84 @@ async function fixture(): Promise<SummaryPreviewFixture> {
   return JSON.parse(await readFile(FIXTURE_PATH, 'utf8')) as SummaryPreviewFixture;
 }
 
+function createPgliteSqlExecutor(database: PGlite): SqlExecutor {
+  return {
+    dialect: 'pglite',
+    capabilities: {
+      maxBindParamsPerStatement: 30_000,
+      transactionAdvisoryLocks: false,
+      probesEmbeddingCast: false,
+    },
+    async query<R = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) {
+      const rows = (await database.query<R>(sql, [...params])).rows;
+      return { rows, affectedRows: rows.length };
+    },
+    executeRaw: async <R = Record<string, unknown>>(sql: string, params?: unknown[]) => (await database.query<R>(sql, params)).rows,
+  } as unknown as SqlExecutor;
+}
+
+function dbExecutor(): SqlExecutor {
+  if (!pgliteExecutor) throw new Error('pglite_test_executor_not_ready');
+  return pgliteExecutor;
+}
+
+async function insertDbPage(input: {
+  slug: string;
+  type?: string;
+  title?: string;
+  body?: string;
+  visibility?: 'world' | 'private';
+}): Promise<number> {
+  if (!pglite) throw new Error('pglite_test_engine_not_ready');
+  const rows = (await pglite.query<{ id: number | string }>(`INSERT INTO pages
+    (source_id, slug, type, title, compiled_truth, frontmatter, created_at, updated_at)
+    VALUES ('default', $1, $2, $3, $4, $5::text::jsonb, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')
+    RETURNING id`, [input.slug, input.type ?? 'note', input.title ?? input.slug, input.body ?? '',
+    JSON.stringify({ visibility: input.visibility ?? 'world' })])).rows;
+  const id = Number(rows[0]?.id);
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error(`pglite_page_insert_failed:${input.slug}`);
+  return id;
+}
+
+async function insertDbFact(input: {
+  entitySlug: string;
+  fact: string;
+  sourceMarkdownSlug: string;
+  sourcePageId: number | null;
+  visibility?: 'world' | 'private';
+  rowNum?: number | null;
+  supersededBy?: number | null;
+  causedByEvent?: number | null;
+}): Promise<number> {
+  if (!pglite) throw new Error('pglite_test_engine_not_ready');
+  const rows = (await pglite.query<{ id: number | string }>(`INSERT INTO facts
+    (source_id, entity_slug, fact, kind, visibility, notability, valid_from, source,
+      source_markdown_slug, row_num, source_page_id, caused_by_event, superseded_by)
+    VALUES ('default', $1, $2, 'state', $3, 'low', '2025-01-01T00:00:00Z', 'fixture',
+      $4, $5, $6, $7, $8)
+    RETURNING id`, [input.entitySlug, input.fact, input.visibility ?? 'world', input.sourceMarkdownSlug,
+    input.rowNum ?? null, input.sourcePageId, input.causedByEvent ?? null, input.supersededBy ?? null])).rows;
+  const id = Number(rows[0]?.id);
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error(`pglite_fact_insert_failed:${input.fact}`);
+  return id;
+}
+
+async function insertDbTimeline(input: {
+  pageId: number;
+  eventPageId: number | null;
+  sourcePageId?: number | null;
+  summary: string;
+}): Promise<number> {
+  if (!pglite) throw new Error('pglite_test_engine_not_ready');
+  const rows = (await pglite.query<{ id: number | string }>(`INSERT INTO timeline_entries
+    (page_id, date, source, summary, detail, event_page_id, source_page_id)
+    VALUES ($1, '2025-02-01', 'fixture', $2, '', $3, $4)
+    RETURNING id`, [input.pageId, input.summary, input.eventPageId, input.sourcePageId ?? null])).rows;
+  const id = Number(rows[0]?.id);
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('pglite_timeline_insert_failed');
+  return id;
+}
+
 async function withExecutor<T>(input: SummaryPreviewFixture, callback: (executor: Awaited<ReturnType<typeof createPreviewFixtureExecutor>>['executor']) => Promise<T>): Promise<T> {
   const database = await createPreviewFixtureExecutor(input);
   try { return await callback(database.executor); }
@@ -38,13 +166,100 @@ function fact(input: SummaryPreviewFixture, id: number): Record<string, unknown>
 }
 
 describe('read-only summary preview v4', () => {
+  test('private source and timeline event pages never reach baseline, model input, or linked evidence in PGLite', async () => {
+    const slug = 'clients/pilot-privacy';
+    const privateFactText = 'PRIVATE_SOURCE_FACT_SENTINEL_DO_NOT_LEAK';
+    const hiddenProvenanceText = 'PRIVATE_PROVENANCE_FACT_SENTINEL_DO_NOT_LEAK';
+    const privateEventText = 'PRIVATE_TIMELINE_EVENT_SENTINEL_DO_NOT_LEAK';
+    const privateEventBody = 'PRIVATE_TIMELINE_PAGE_SENTINEL_DO_NOT_LEAK';
+    const body = `Visible summary.\n<!--- gbrain:facts:begin -->\n| # | claim | kind | confidence | visibility | notability | valid_from | valid_until | source | context |\n|---|-------|------|------------|------------|------------|------------|-------------|--------|---------|\n| 4 | ${privateFactText} | state | 1 | world | low | 2025-01-01 | | fixture | |\n<!--- gbrain:facts:end -->`;
+    const pageId = await insertDbPage({ slug, type: 'client', title: 'Pilot Privacy', body });
+    const privateSourcePageId = await insertDbPage({ slug: 'notes/pilot-private-source', title: 'Private source', visibility: 'private' });
+    const privateEventPageId = await insertDbPage({ slug: 'events/pilot-private-event', type: 'event', title: 'Private event', body: privateEventBody, visibility: 'private' });
+    const visibleSourcePageId = await insertDbPage({ slug: 'notes/pilot-visible-source', title: 'Visible source' });
+
+    await insertDbFact({ entitySlug: slug, fact: privateFactText, sourceMarkdownSlug: slug, sourcePageId: null,
+      visibility: 'private', rowNum: 4 });
+    const directPrivate = await insertDbFact({ entitySlug: slug, fact: hiddenProvenanceText,
+      sourceMarkdownSlug: 'notes/pilot-private-source', sourcePageId: privateSourcePageId });
+    const directVisible = await insertDbFact({ entitySlug: slug, fact: 'VISIBLE_SOURCE_FACT',
+      sourceMarkdownSlug: slug, sourcePageId: visibleSourcePageId });
+    const timelineId = await insertDbTimeline({ pageId, eventPageId: privateEventPageId, summary: privateEventText });
+    await insertDbFact({ entitySlug: slug, fact: 'PRIVATE_CAUSE_FACT_SENTINEL_DO_NOT_LEAK',
+      sourceMarkdownSlug: slug, sourcePageId: visibleSourcePageId, causedByEvent: timelineId });
+
+    let modelInput: SummaryPreviewModelRequest | null = null;
+    const output = await withCallerAccess({ restricted: false }, () => runSummaryPreview({
+      slugs: [slug], asOf: '2026-03-01T00:00:00Z', reader: createSqlPreviewReader(dbExecutor()),
+      model: request => {
+        modelInput = request;
+        return { statements: [{ text: 'Visible source is available.', cites: [`fact:${directVisible}`] }], holds: [] };
+      },
+    }));
+    const baseline = output.results[0]?.original?.summary ?? '';
+    const resultText = JSON.stringify(output.results[0]);
+    const modelText = JSON.stringify(modelInput);
+    check(!baseline.includes(privateFactText), 'held private row is omitted from sanitized baseline body');
+    check(!modelText.includes(hiddenProvenanceText), 'private provenance fact is excluded by the fact privacy predicate');
+    check(!modelText.includes(privateEventText) && !modelText.includes(privateEventBody), 'private timeline page and event are excluded from model input');
+    check(!resultText.includes(privateEventText) && !resultText.includes(privateEventBody), 'private timeline page and event are excluded from baseline result');
+    check(!modelText.includes('PRIVATE_CAUSE_FACT_SENTINEL_DO_NOT_LEAK'), 'a cause owned by a private event page is not admitted');
+    check(!modelInput!.payload.linked.some(row => row.id === privateEventPageId), 'private event page is absent from linked evidence');
+    check(modelInput!.payload.linked.some(row => row.id === visibleSourcePageId && row.kind === 'source_page'), 'visible direct source page is loaded as linked evidence');
+    check(!modelInput!.payload.facts.some(row => row.id === directPrivate), 'private source pointer fact is not sent to the model');
+  });
+
+  test('holds missing and private direct source pages and admits visible direct source pages in PGLite', async () => {
+    const slug = 'clients/pilot-source-page';
+    const pageId = await insertDbPage({ slug, type: 'client', title: 'Pilot Source Page' });
+    const visibleSourceId = await insertDbPage({ slug: 'notes/pilot-source-visible', title: 'Visible source' });
+    const privateSourceId = await insertDbPage({ slug: 'notes/pilot-source-private', title: 'Private source', visibility: 'private' });
+    const visibleFactId = await insertDbFact({ entitySlug: slug, fact: 'VISIBLE_DIRECT_SOURCE', sourceMarkdownSlug: slug,
+      sourcePageId: visibleSourceId });
+    const missingFactId = await insertDbFact({ entitySlug: slug, fact: 'MISSING_DIRECT_SOURCE', sourceMarkdownSlug: slug,
+      sourcePageId: 900000001 });
+    const privateFactId = await insertDbFact({ entitySlug: slug, fact: 'PRIVATE_DIRECT_SOURCE', sourceMarkdownSlug: slug,
+      sourcePageId: privateSourceId });
+    const read = await withCallerAccess({ restricted: false }, () => readEvidence(dbExecutor(), slug, '2026-03-01T00:00:00Z'));
+    equal(read.evidence.facts.map(row => row.id), [visibleFactId], 'only a fact with a visible source page enters evidence');
+    check(read.evidence.linked.some(row => row.id === visibleSourceId && row.kind === 'source_page'), 'visible source page is linked');
+    check(read.refusals.some(row => row.code === 'cause_unresolved' && row.item_id === missingFactId), 'missing source page is a typed unresolved-cause hold');
+    check(read.refusals.some(row => row.code === 'cause_unresolved' && row.item_id === privateFactId), 'private source page is a typed unresolved-cause hold');
+    check(!read.evidence.linked.some(row => row.id === privateSourceId), 'private source page is never loaded as linked evidence');
+    equal(pageId > 0, true, 'PGLite page setup returned a valid owner ID');
+  });
+
+  test('does not admit a superseded fact when no end timestamp was stored in PGLite', async () => {
+    const slug = 'clients/pilot-supersession';
+    const pageId = await insertDbPage({ slug, type: 'client', title: 'Pilot Supersession' });
+    const sourcePageId = await insertDbPage({ slug: 'notes/pilot-supersession-source', title: 'Source' });
+    const successorId = await insertDbFact({ entitySlug: slug, fact: 'CURRENT_SUCCESSOR', sourceMarkdownSlug: slug,
+      sourcePageId });
+    const supersededId = await insertDbFact({ entitySlug: slug, fact: 'SUPERSEDED_WITHOUT_END_DATE', sourceMarkdownSlug: slug,
+      sourcePageId: pageId, supersededBy: successorId });
+    const read = await withCallerAccess({ restricted: false }, () => readEvidence(dbExecutor(), slug, '2026-03-01T00:00:00Z'));
+    check(read.evidence.facts.some(row => row.id === successorId), 'active successor remains eligible');
+    check(!read.evidence.facts.some(row => row.id === supersededId), 'superseded fact without end timestamps is excluded');
+  });
+
+  test('reports schema probe database errors as a typed reader_error hold', async () => {
+    const input = await fixture();
+    const broken = { query: async () => { throw new Error('schema_probe_failed'); } } as unknown as SqlExecutor;
+    const read = await readEvidence(broken, 'clients/pilot-a', input.asOf);
+    equal(read.refusals.length, 1, 'schema probe error produces one refusal');
+    equal(read.refusals[0]?.code, 'reader_error', 'database error is not mislabeled as missing capability');
+    equal(read.refusals[0]?.kind, 'reader_error', 'reader error is typed');
+  });
+
   test('resolves a fact cause by exact event ID and owning page in one batch read', async () => {
     const input = await fixture();
+    fact(input, 7).claim_value = '42.75';
     await withExecutor(input, async executor => {
       const read = await readEvidence(executor, 'clients/pilot-a', input.asOf);
       const cause = read.evidence.facts.find(row => row.id === 7);
       equal(cause?.caused_by_event, 7, 'fact pointer is projected');
       equal(cause?.source_page_id, 3001, 'direct source pointer is projected');
+      equal(cause?.claim_value, 42.75, 'string-coerced double precision claim values remain numeric');
       check(read.evidence.citations.some(row => row.id === 'event:7'), 'cause has a typed event citation');
       const causeReads = executor.captures.filter(row => row.sql.includes('/* preview:causes */'));
       equal(causeReads.length, 1, 'all cause IDs use one extra read for the page');
@@ -90,10 +305,26 @@ describe('read-only summary preview v4', () => {
     });
   });
 
+  test('confirms exactly 2,000 facts are complete at the page cap', async () => {
+    const input = await fixture();
+    input.facts = input.facts.filter(row => row.entity_slug !== 'clients/pilot-a');
+    for (let id = 10000; id < 12000; id++) {
+      input.facts.push({ id, source_id: 'default', entity_slug: 'clients/pilot-a', fact: `Synthetic open fact ${id}`,
+        kind: 'state', visibility: 'world', source: 'fixture', valid_from: '2025-01-01T00:00:00Z',
+        valid_until: null, expired_at: null, superseded_by: null, source_page_id: 3001, caused_by_event: 7 });
+    }
+    await withExecutor(input, async executor => {
+      const read = await readEvidence(executor, 'clients/pilot-a', input.asOf);
+      equal(read.evidence.fact_read.rows_seen, 2000, 'all 2,000 eligible facts were read');
+      equal(read.evidence.fact_read.page_sizes.length, 20, 'exact boundary uses twenty producer-sized pages');
+      check(!read.refusals.some(row => row.code === 'fact_page_cap'), 'no cap hold when the probe finds no 2,001st fact');
+    });
+  });
+
   test('holds the whole input at the 20-page safety cap instead of summarizing a partial read', async () => {
     const input = await fixture();
     input.facts = input.facts.filter(row => row.entity_slug !== 'clients/pilot-a');
-    for (let id = 9000; id < 11000; id++) {
+    for (let id = 9000; id < 11001; id++) {
       input.facts.push({ id, source_id: 'default', entity_slug: 'clients/pilot-a', fact: `Open fact ${id}`,
         kind: 'state', visibility: 'world', source: 'fixture', valid_from: '2025-01-01T00:00:00Z',
         valid_until: null, expired_at: null, superseded_by: null, source_page_id: 3001, caused_by_event: 7 });
@@ -102,6 +333,7 @@ describe('read-only summary preview v4', () => {
       const read = await readEvidence(executor, 'clients/pilot-a', input.asOf);
       check(read.refusals.some(row => row.code === 'fact_page_cap'), 'page cap produces a typed hold');
       equal(read.evidence.fact_read.page_sizes.length, 20, 'reader stops at twenty pages');
+      equal(read.evidence.fact_read.rows_seen, 2000, 'reader reports the 2,000 rows admitted before the hold');
       const output = await runSummaryPreview({ slugs: ['clients/pilot-a'], asOf: input.asOf,
         reader: createSqlPreviewReader(executor), model: () => input.model_outputs['clients/pilot-a'] });
       equal(output.results[0]?.status, 'held', 'partial facts never reach the model');
@@ -125,6 +357,10 @@ describe('read-only summary preview v4', () => {
       check(!modelInput!.payload.facts.some(row => row.id === 700), 'private fact row is excluded by SQL and code');
       const factSql = executor.captures.find(row => row.sql.includes('/* preview:facts */'))?.sql ?? '';
       check(factSql.includes("visibility = 'world'"), 'fact SQL excludes non-public visibility before rows reach the reader');
+      const bodySql = executor.captures.find(row => row.sql.includes('/* preview:page-body */'))?.sql ?? '';
+      check(bodySql.includes("p.body_storage <> 'segmented'"), 'body eligibility excludes segmented storage');
+      const linkedSql = executor.captures.find(row => row.sql.includes('/* preview:linked-pages */'))?.sql ?? '';
+      check(linkedSql.includes("p.body_storage <> 'segmented'"), 'linked-page reads exclude segmented storage');
 
       let visibilityCalls = 0;
       let takesCalls = 0;
@@ -180,7 +416,7 @@ describe('read-only summary preview v4', () => {
     check(JSON.parse(fileText).report.results.length === 6, 'CLI transcript file contains six results');
     check(!fileText.includes('PRIVATE_FACT_SENTINEL_DO_NOT_LEAK') && !fileText.includes('TAKES_SENTINEL_DO_NOT_LEAK'), 'transcript does not contain protected body text');
 
-    const child = spawnSync('bun', ['--no-install', 'ops/redesign/preview-summary-cli.ts', '--fixture'], { cwd: process.cwd(), encoding: 'utf8' });
+    const child = spawnSync('bun', ['--no-install', CLI_PATH, '--fixture'], { cwd: TEMP_ROOT, encoding: 'utf8' });
     equal(child.status, 0, 'exact documented CLI command exits cleanly');
     const stdout = JSON.parse(child.stdout) as { report: { results: unknown[] } };
     equal(stdout.report.results.length, 6, 'CLI prints all six results');
@@ -194,4 +430,8 @@ function valueIsUtc(value: unknown, expected: string): boolean {
   return !(value instanceof Date) || value.toISOString() === expected;
 }
 
-afterAll(() => process.stdout.write(`[redesign-summary-preview] assertions=${assertions}\n`));
+afterAll(async () => {
+  await pglite?.close();
+  rmSync(TEMP_ROOT, { recursive: true, force: true });
+  process.stdout.write(`[redesign-summary-preview] assertions=${assertions}\n`);
+});

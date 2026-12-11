@@ -6,7 +6,7 @@
  */
 import type { FactAttribution, FactKind } from '../../src/core/engine.ts';
 
-export type PreviewEvidenceKind = 'page' | 'fact' | 'event' | 'event_page';
+export type PreviewEvidenceKind = 'page' | 'fact' | 'event' | 'event_page' | 'source_page';
 
 export interface PreviewPageEvidence {
   kind: 'page'; id: number; slug: string; source_id: string; type: string;
@@ -29,7 +29,7 @@ export interface PreviewEvent {
 }
 
 export interface PreviewLinkedPage {
-  kind: 'event_page'; id: number; slug: string; source_id: string;
+  kind: 'event_page' | 'source_page'; id: number; slug: string; source_id: string;
   type: string; title: string; quote_text: string;
 }
 
@@ -268,7 +268,7 @@ export async function runSummaryPreview(input: RunSummaryPreviewInput): Promise<
     try {
       read = await input.reader.readEvidence(slug, asOf);
     } catch (error) {
-      const refusal: PreviewRefusal = { code: 'reader_error', slug, message: error instanceof Error ? error.message : 'Evidence read failed.' };
+      const refusal: PreviewRefusal = { code: 'reader_error', kind: 'reader_error', slug, message: error instanceof Error ? error.message : 'Evidence read failed.' };
       refusals.push(refusal);
       const result = heldResult(slug, null, [], [hold(refusal.code, refusal.message)]);
       results.push(result);
@@ -297,7 +297,7 @@ export async function runSummaryPreview(input: RunSummaryPreviewInput): Promise<
       continue;
     }
 
-    const blockingRead = read.refusals.find(refusal => refusal.code === 'capability_missing' || refusal.code === 'fact_page_cap');
+    const blockingRead = read.refusals.find(refusal => refusal.code === 'capability_missing' || refusal.code === 'fact_page_cap' || refusal.code === 'reader_error');
     if (blockingRead) {
       const holds = pageHolds.length ? pageHolds : [hold(blockingRead.code, blockingRead.message)];
       results.push(heldResult(slug, original, evidence.events, holds));

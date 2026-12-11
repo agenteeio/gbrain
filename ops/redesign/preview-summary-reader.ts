@@ -7,6 +7,9 @@ import { MAX_SEARCH_LIMIT } from '../../src/core/engine.ts';
 import { access } from 'node:fs/promises';
 import type { SqlExecutor } from '../../src/core/engine-sql/executor.ts';
 import { fileURLToPath } from 'node:url';
+import { heldRowsForCaller } from '../../src/core/eligibility/fence-overlay.ts';
+import { privateFactFilterForCaller, privateTimelineEventFilterForCaller } from '../../src/core/search/private-visibility.ts';
+import type { BrainEngine } from '../../src/core/engine.ts';
 import type {
   PreviewEvent, PreviewFact, PreviewLinkedPage, PreviewPageEvidence, PreviewRefusal,
   PreviewReaderResult, PreviewEvidenceRow, SummaryEvidenceSet, SummaryPreviewReader,
@@ -20,12 +23,14 @@ const DISPLAY_EVENT_LIMIT = 20;
 
 export interface PreviewBodyFilters {
   /** Existing world-only body projection; injectable for focused reader tests. */
-  visibilityFilter: (body: string) => string;
+  visibilityFilter: (body: string, omitRows?: ReadonlySet<number>) => string;
   /** Existing takes-fence stripper; injectable for focused reader tests. */
   takesFenceStripper: (body: string) => string;
   /** Existing SQL and row visibility policy; optional only for offline fixture fakes. */
   pageVisibilitySql?: (alias: string) => string;
   pageVisibilityFilter?: (row: RawRow) => boolean;
+  /** Rows held from a caller's world-only facts view, passed to body sanitization. */
+  omitRowsForPage?: (executor: SqlExecutor, row: RawRow) => Promise<ReadonlySet<number> | undefined>;
 }
 
 const FACTS_BEGIN = '<!--- gbrain:facts:begin -->';
@@ -70,10 +75,19 @@ export async function loadPreviewBodyFilters(): Promise<PreviewBodyFilters> {
       import('../../src/core/takes-fence.ts'),
     ]);
     return {
-      visibilityFilter: body.sanitizeRemoteBody,
+      visibilityFilter: (value, omitRows) => body.sanitizeRemoteBody(value, { omitRows }),
       takesFenceStripper: takes.stripTakesFence,
       pageVisibilitySql: visibility.privatePagesFilterForCaller,
       pageVisibilityFilter: row => !visibility.isPrivatePage(row as never),
+      omitRowsForPage: async (executor, row) => heldRowsForCaller(
+        executor as unknown as Pick<BrainEngine, 'executeRaw'>,
+        true,
+        {
+          sourceId: String(row.source_id ?? ''),
+          slug: String(row.slug ?? ''),
+          compiled_truth: typeof row.compiled_truth === 'string' ? row.compiled_truth : '',
+          timeline: typeof row.timeline === 'string' ? row.timeline : null,
+        }),
     };
   } catch (error) {
     if (isMissingModule(error)) return offlinePreviewBodyFilters;
@@ -126,9 +140,9 @@ function eventOrder(left: PreviewEvent, right: PreviewEvent): number {
   return codeUnitCompare(left.date, right.date) || left.id - right.id;
 }
 
-function filteredBody(value: unknown, filters: PreviewBodyFilters): string {
+function filteredBody(value: unknown, filters: PreviewBodyFilters, omitRows?: ReadonlySet<number>): string {
   const body = typeof value === 'string' ? value : '';
-  return filters.takesFenceStripper(filters.visibilityFilter(body));
+  return filters.takesFenceStripper(filters.visibilityFilter(body, omitRows));
 }
 
 function parseFrontmatter(value: unknown): Record<string, unknown> {
@@ -159,7 +173,7 @@ function emptyEvidence(
 }
 
 function refusal(slug: string, code: string, message: string, itemId?: number): PreviewRefusal {
-  return { code, ...(code === 'cause_unresolved' ? { kind: code } : {}), slug, message,
+  return { code, ...(['cause_unresolved', 'reader_error'].includes(code) ? { kind: code } : {}), slug, message,
     ...(itemId === undefined ? {} : { item_id: itemId }) };
 }
 
@@ -169,10 +183,10 @@ async function queryRows<T extends RawRow>(executor: SqlExecutor, sql: string, p
 
 async function schemaCapabilities(executor: SqlExecutor): Promise<string[]> {
   const required = new Set([
-    ...['id', 'slug', 'source_id', 'type', 'title', 'compiled_truth', 'created_at', 'updated_at', 'deleted_at', 'frontmatter', 'knowledge_revision']
+    ...['id', 'slug', 'source_id', 'type', 'title', 'compiled_truth', 'body_storage', 'created_at', 'updated_at', 'deleted_at', 'frontmatter', 'knowledge_revision', 'page_readers', 'folder_rule_ids']
       .map(column => `pages.${column}`),
     ...['id', 'source_id', 'entity_slug', 'fact', 'kind', 'source', 'visibility', 'valid_from', 'valid_until', 'expired_at',
-      'superseded_by', 'source_page_id', 'caused_by_event', 'attributed_to', 'claim_metric', 'claim_value', 'claim_unit', 'claim_period']
+      'source_markdown_slug', 'superseded_by', 'source_page_id', 'caused_by_event', 'attributed_to', 'claim_metric', 'claim_value', 'claim_unit', 'claim_period']
       .map(column => `facts.${column}`),
     ...['id', 'page_id', 'date', 'source', 'summary', 'detail', 'event_page_id', 'source_page_id']
       .map(column => `timeline_entries.${column}`),
@@ -190,22 +204,36 @@ async function readFacts(executor: SqlExecutor, slug: string, asOf: Date): Promi
   for (let page = 0; page < MAX_FACT_PAGES; page++) {
     const offset = page * FACT_PAGE_SIZE;
     const batch = await queryRows<RawRow>(executor, `/* preview:facts */
-      SELECT id, source_id, entity_slug, fact, kind, source, visibility, valid_from, valid_until,
-        expired_at, superseded_by, source_page_id, caused_by_event, attributed_to,
-        claim_metric, claim_value, claim_unit, claim_period
-      FROM facts
-      WHERE source_id = $1 AND entity_slug = $2
-        AND kind = ANY($3::text[]) AND visibility = 'world'
-        AND valid_from <= $4::timestamptz
-        AND (valid_until IS NULL OR valid_until > $4::timestamptz)
-        AND (expired_at IS NULL OR expired_at > $4::timestamptz)
-      ORDER BY valid_from DESC, id DESC LIMIT $5 OFFSET $6`,
+      SELECT f.id, f.source_id, f.entity_slug, f.fact, f.kind, f.source, f.visibility, f.valid_from, f.valid_until,
+        f.expired_at, f.superseded_by, f.source_page_id, f.caused_by_event, f.attributed_to,
+        f.source_markdown_slug, f.claim_metric, f.claim_value, f.claim_unit, f.claim_period
+      FROM facts f
+      WHERE f.source_id = $1 AND f.entity_slug = $2
+        AND f.kind = ANY($3::text[]) AND f.visibility = 'world'
+        AND f.valid_from <= $4::timestamptz
+        AND (f.valid_until IS NULL OR f.valid_until > $4::timestamptz)
+        AND (f.expired_at IS NULL OR f.expired_at > $4::timestamptz)
+        AND (f.superseded_by IS NULL OR f.valid_until IS NOT NULL OR f.expired_at IS NOT NULL)
+        AND ${privateFactFilterForCaller('f')}
+      ORDER BY f.valid_from DESC, f.id DESC LIMIT $5 OFFSET $6`,
     [PAGE_SOURCE, slug, ['state', 'rule', 'preference'], asOf, FACT_PAGE_SIZE, offset]);
     pageSizes.push(batch.length);
     rows.push(...batch);
     if (batch.length < FACT_PAGE_SIZE) return { rows, pageSizes, capHit: false };
   }
-  return { rows, pageSizes, capHit: true };
+  const [probe] = await queryRows<{ has_more: boolean }>(executor, `/* preview:fact-cap-probe */
+    SELECT EXISTS (
+      SELECT 1 FROM facts f
+      WHERE f.source_id = $1 AND f.entity_slug = $2
+        AND f.kind = ANY($3::text[]) AND f.visibility = 'world'
+        AND f.valid_from <= $4::timestamptz
+        AND (f.valid_until IS NULL OR f.valid_until > $4::timestamptz)
+        AND (f.expired_at IS NULL OR f.expired_at > $4::timestamptz)
+        AND (f.superseded_by IS NULL OR f.valid_until IS NOT NULL OR f.expired_at IS NOT NULL)
+        AND ${privateFactFilterForCaller('f')}
+      ORDER BY f.valid_from DESC, f.id DESC LIMIT 1 OFFSET $5
+    ) AS has_more`, [PAGE_SOURCE, slug, ['state', 'rule', 'preference'], asOf, MAX_FACT_PAGES * FACT_PAGE_SIZE]);
+  return { rows, pageSizes, capHit: probe?.has_more === true };
 }
 
 function projectEvent(row: RawRow): PreviewEvent | null {
@@ -242,19 +270,19 @@ function projectFact(row: RawRow): PreviewFact | null {
     superseded_by: row.superseded_by == null ? null : safeId(row.superseded_by),
     set_by: null, attributed_to: attribution,
     claim_metric: typeof row.claim_metric === 'string' ? row.claim_metric : null,
-    claim_value: typeof row.claim_value === 'number' ? row.claim_value : null,
+    claim_value: row.claim_value == null ? null : Number.isFinite(Number(row.claim_value)) ? Number(row.claim_value) : null,
     claim_unit: typeof row.claim_unit === 'string' ? row.claim_unit : null,
     claim_period: typeof row.claim_period === 'string' ? row.claim_period : null,
   };
 }
 
-function projectLinkedPage(row: RawRow, filters: PreviewBodyFilters): PreviewLinkedPage | null {
+function projectLinkedPage(row: RawRow, filters: PreviewBodyFilters, omitRows?: ReadonlySet<number>): PreviewLinkedPage | null {
   const id = safeId(row.id);
   if (id === null || typeof row.slug !== 'string' || typeof row.source_id !== 'string'
     || typeof row.type !== 'string' || typeof row.title !== 'string') return null;
   return {
-    kind: 'event_page', id, slug: row.slug, source_id: row.source_id,
-    type: row.type, title: row.title, quote_text: filteredBody(row.compiled_truth, filters),
+    kind: row.linked_kind === 'event_page' ? 'event_page' : 'source_page', id, slug: row.slug, source_id: row.source_id,
+    type: row.type, title: row.title, quote_text: filteredBody(row.compiled_truth, filters, omitRows),
   };
 }
 
@@ -284,8 +312,9 @@ export async function readEvidence(
   let missingColumns: string[];
   try {
     missingColumns = await schemaCapabilities(executor);
-  } catch {
-    missingColumns = ['facts.caused_by_event', 'facts.source_page_id', 'timeline_entries.event_page_id', 'timeline_entries.source_page_id'];
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'The schema probe failed.';
+    return { evidence: emptyEvidence(slug), refusals: [refusal(slug, 'reader_error', `Could not verify the preview schema: ${message}`)] };
   }
   if (missingColumns.length) {
     return {
@@ -295,10 +324,11 @@ export async function readEvidence(
   }
 
   const pages = await queryRows<RawRow>(executor, `/* preview:page */
-    SELECT p.id, p.slug, p.source_id, p.type, p.title, p.compiled_truth, p.created_at,
+    SELECT p.id, p.slug, p.source_id, p.type, p.title, p.compiled_truth, p.body_storage, p.timeline, p.created_at,
       p.updated_at, p.deleted_at, p.frontmatter, p.knowledge_revision
     FROM pages p
     WHERE p.slug = $1 AND p.source_id = $2 AND p.deleted_at IS NULL
+      AND p.body_storage <> 'segmented'
       AND ${pageVisibilitySql(filters, 'p')}
     ORDER BY p.id LIMIT 2`, [slug, PAGE_SOURCE]);
   const rawPage = pages.find(row => row.slug === slug && row.source_id === PAGE_SOURCE && pageIsVisible(row, filters));
@@ -310,7 +340,8 @@ export async function readEvidence(
   if (pageId === null) {
     return { evidence: emptyEvidence(slug), refusals: [refusal(slug, 'out_of_scope_page', 'The page read did not return a valid page ID.')] };
   }
-  const summary = filteredBody(rawPage.compiled_truth, filters);
+  const pageOmitRows = filters.omitRowsForPage ? await filters.omitRowsForPage(executor, rawPage) : undefined;
+  const summary = filteredBody(rawPage.compiled_truth, filters, pageOmitRows);
   const original = { id: pageId, summary, revision: String(rawPage.knowledge_revision ?? '') };
   const page: PreviewPageEvidence = {
     kind: 'page', id: pageId, slug, source_id: PAGE_SOURCE,
@@ -319,6 +350,7 @@ export async function readEvidence(
   const bodyRows = await queryRows<RawRow>(executor, `/* preview:page-body */
     SELECT p.id FROM pages p
     WHERE p.id = $1 AND p.source_id = $2 AND p.deleted_at IS NULL
+      AND p.body_storage <> 'segmented'
       AND ${pageVisibilitySql(filters, 'p')}
       AND p.created_at <= $3::timestamptz AND p.updated_at <= $3::timestamptz
     LIMIT 1`, [pageId, PAGE_SOURCE, asOf]);
@@ -357,6 +389,7 @@ export async function readEvidence(
     WHERE te.id = ANY($1::int[]) AND te.page_id = $2
       AND owner.source_id = $3 AND owner.slug = $4 AND owner.deleted_at IS NULL
       AND ${pageVisibilitySql(filters, 'owner')}
+      AND ${privateTimelineEventFilterForCaller('te')}
       AND te.date <= $5::date
     ORDER BY te.id`, [[...causeIds].sort((a, b) => a - b), pageId, PAGE_SOURCE, slug, cutoffDate]);
   const causes = new Map<number, PreviewEvent>();
@@ -366,18 +399,6 @@ export async function readEvidence(
     if (event) causes.set(event.id, event);
   }
 
-  for (const row of candidateRows) {
-    const fact = projectFact(row);
-    if (!fact) continue;
-    const hasDirectSource = fact.source_page_id !== null;
-    const causeResolved = fact.caused_by_event === null ? hasDirectSource : causes.has(fact.caused_by_event);
-    if (!causeResolved) {
-      refusals.push(refusal(slug, 'cause_unresolved', 'The fact reason link could not be resolved to an exact event owned by this page.', fact.id));
-      continue;
-    }
-    facts.push(fact);
-  }
-
   const displayRows = await queryRows<RawRow>(executor, `/* preview:events */
     SELECT te.id, te.page_id, te.date, te.source, te.summary, te.detail,
       te.source_page_id, te.event_page_id
@@ -385,6 +406,7 @@ export async function readEvidence(
     JOIN pages owner ON owner.id = te.page_id
     WHERE owner.slug = $1 AND owner.source_id = $2 AND owner.deleted_at IS NULL
       AND ${pageVisibilitySql(filters, 'owner')}
+      AND ${privateTimelineEventFilterForCaller('te')}
       AND te.page_id = $3 AND te.date <= $4::date
     ORDER BY te.date DESC, te.id DESC LIMIT $5`, [slug, PAGE_SOURCE, pageId, cutoffDate, DISPLAY_EVENT_LIMIT]);
   const events = displayRows.flatMap(row => {
@@ -397,24 +419,47 @@ export async function readEvidence(
   }).sort(eventOrder);
   const causeEvents = [...causes.values()].filter(event => !events.some(display => display.id === event.id)).sort(eventOrder);
 
-  const linkedIds = [...new Set([...events, ...causeEvents]
+  const eventLinkedIds = [...new Set([...events, ...causeEvents]
     .map(event => event.event_page_id).filter((id): id is number => id !== null))].sort((a, b) => a - b);
+  const sourceLinkedIds = [...new Set(candidateRows.flatMap(row => {
+    if (row.caused_by_event != null) return [];
+    const id = safeId(row.source_page_id);
+    return id === null ? [] : [id];
+  }))].sort((a, b) => a - b);
+  const linkedIds = [...new Set([...eventLinkedIds, ...sourceLinkedIds])].sort((a, b) => a - b);
   const linkedRows = linkedIds.length === 0 ? [] : await queryRows<RawRow>(executor, `/* preview:linked-pages */
     SELECT p.id, p.slug, p.source_id, p.type, p.title, p.compiled_truth,
-      p.created_at, p.updated_at, p.deleted_at, p.frontmatter
+      p.created_at, p.updated_at, p.deleted_at, p.frontmatter,
+      CASE WHEN p.id = ANY($1::int[]) AND p.type = $3 THEN 'event_page' ELSE 'source_page' END AS linked_kind
     FROM pages p
-    WHERE p.id = ANY($1::int[]) AND p.source_id = $2 AND p.type = $3
-      AND p.deleted_at IS NULL AND p.created_at <= $4::timestamptz
-      AND p.updated_at <= $4::timestamptz
+    WHERE ((p.id = ANY($1::int[]) AND p.type = $3) OR p.id = ANY($2::int[]))
+      AND p.source_id = $4 AND p.deleted_at IS NULL
+      AND p.created_at <= $5::timestamptz AND p.updated_at <= $5::timestamptz
+      AND p.body_storage <> 'segmented'
       AND ${pageVisibilitySql(filters, 'p')}
-    ORDER BY p.id`, [linkedIds, PAGE_SOURCE, 'event', asOf]);
-  const linked = linkedRows.filter(row => pageIsVisible(row, filters)).flatMap(row => {
-    const projected = projectLinkedPage(row, filters);
-    return projected ? [projected] : [];
-  });
+    ORDER BY p.id`, [eventLinkedIds, sourceLinkedIds, 'event', PAGE_SOURCE, asOf]);
+  const linked: PreviewLinkedPage[] = [];
+  for (const row of linkedRows.filter(candidate => pageIsVisible(candidate, filters))) {
+    const omitRows = filters.omitRowsForPage ? await filters.omitRowsForPage(executor, row) : undefined;
+    const projected = projectLinkedPage(row, filters, omitRows);
+    if (projected) linked.push(projected);
+  }
   const foundLinked = new Set(linked.map(row => row.id));
-  for (const id of linkedIds) if (!foundLinked.has(id)) {
+  for (const id of eventLinkedIds) if (!foundLinked.has(id)) {
     refusals.push(refusal(slug, 'linked_page_unavailable_at_cutoff', 'The linked event page was unavailable, out of scope, private, or edited after the cutoff and was withheld.', id));
+  }
+
+  for (const row of candidateRows) {
+    const fact = projectFact(row);
+    if (!fact) continue;
+    const causeResolved = fact.caused_by_event !== null
+      ? causes.has(fact.caused_by_event)
+      : fact.source_page_id !== null && foundLinked.has(fact.source_page_id);
+    if (!causeResolved) {
+      refusals.push(refusal(slug, 'cause_unresolved', 'The fact reason link could not be resolved to a visible exact event or source page.', fact.id));
+      continue;
+    }
+    facts.push(fact);
   }
 
   facts.sort((a, b) => b.valid_from.localeCompare(a.valid_from) || b.id - a.id);

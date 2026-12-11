@@ -1,0 +1,9 @@
+error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/src/core/facts/derivation-inputs.ts' not found.
+  The file is in the program because:
+    Matched by include pattern 'src' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/tsconfig.json'
+error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/src/core/snapshot-schema-inputs.ts' not found.
+  The file is in the program because:
+    Matched by include pattern 'src' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/tsconfig.json'
+error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/test/snapshot-inputs-closure.test.ts' not found.
+  The file is in the program because:
+    Matched by include pattern 'test' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/tsconfig.json'
