@@ -176,6 +176,45 @@ describe('#5567 coordinated writes keep database-only timeline history', () => {
     });
   });
 
+  test('a body deletion or detail refresh preserves a row that becomes event-linked after preparation', async () => {
+    await fixture(async f => {
+      const slug = 'projects/event-linked-history';
+      const removed = { date: '2026-08-03', source: 'event-source', summary: 'Event slated for removal', detail: 'Keep this detail' };
+      const refreshed = { date: '2026-08-04', source: 'event-source', summary: 'Event detail refresh', detail: 'Keep the original detail' };
+      await f.put(slug, page('Draft.', [
+        `- **${removed.date}** | ${removed.source} — ${removed.summary}\n  ${removed.detail}`,
+        `- **${refreshed.date}** | ${refreshed.source} — ${refreshed.summary}\n  ${refreshed.detail}`,
+      ].join('\n')));
+      await f.put('events/removal-reference', '---\ntype: event\ntitle: Removal reference\n---\nEvent page.');
+      await f.put('events/refresh-reference', '---\ntype: event\ntitle: Refresh reference\n---\nEvent page.');
+
+      const pageId = await f.pageId(slug);
+      const removedEventId = await f.pageId('events/removal-reference');
+      const refreshedEventId = await f.pageId('events/refresh-reference');
+      const snapshot = await f.engine.readPageSnapshot(slug, { sourceId: f.sourceId, includeDeleted: true });
+      const next = parseMarkdown(page('Edited draft.',
+        `- **${refreshed.date}** | ${refreshed.source} — ${refreshed.summary}\n  Revised detail`), slug);
+      const project = await prepareCanonicalProjections(f.engine, next, slug, f.sourceId, snapshot, 'editing');
+
+      await f.engine.transaction(tx => withCoordinatedWrite(tx, [f.sourceId], () => tx.executeRaw(`
+        UPDATE timeline_entries
+        SET event_page_id=CASE summary
+          WHEN $2 THEN $4
+          WHEN $3 THEN $5
+        END
+        WHERE page_id=$1 AND summary IN ($2,$3)`, [pageId, removed.summary, refreshed.summary, removedEventId, refreshedEventId]), TEST_WRITE_ATTRIBUTION));
+      await f.engine.transaction(tx => withCoordinatedWrite(tx, [f.sourceId], () => project(tx), TEST_WRITE_ATTRIBUTION));
+
+      const rows = await f.engine.executeRaw<{ summary: string; detail: string; event_page_id: number | null }>(`
+        SELECT summary,detail,event_page_id::int AS event_page_id FROM timeline_entries
+        WHERE page_id=$1 AND summary IN ($2,$3) ORDER BY summary`, [pageId, removed.summary, refreshed.summary]);
+      expect(rows).toEqual([
+        { summary: refreshed.summary, detail: refreshed.detail, event_page_id: refreshedEventId },
+        { summary: removed.summary, detail: removed.detail, event_page_id: removedEventId },
+      ]);
+    });
+  });
+
   test('every writer class keeps database-only rows and deletes only the prior bullets it removed', async () => {
     await fixture(async f => {
       const slug = 'projects/example';

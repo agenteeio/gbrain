@@ -4,8 +4,9 @@ import type { WriteTrust } from './trust/tier.ts';
 import { addEventEntrySql } from './engine-sql/timeline.ts';
 import type { SqlExecutor } from './engine-sql/executor.ts';
 import { withCoordinatedWrite, withWriteAttribution } from './persistence/context.ts';
+import { readManagedMode } from './persistence/managed-mode.ts';
 
-/** Input for a fixture-only event timeline write; page ids resolve source and event provenance. */
+/** Input for one event timeline write; page ids resolve source and event provenance. */
 export interface AddEventEntryParams {
   source_id?: string;
   page_slug: string;
@@ -16,11 +17,12 @@ export interface AddEventEntryParams {
   event_page_id?: number;
 }
 
-/** Explicit attribution and managed-mode selection for the fixture writer. */
+/** Explicit attribution, managed-mode selection and opt-in for the local live writer. */
 export interface AddEventEntryContext {
   attribution: WriteAttribution;
   trust: WriteTrust;
   managed: boolean;
+  live?: boolean;
 }
 
 export type AddEventEntryHold =
@@ -43,7 +45,9 @@ export interface AddEventEntryWrite {
 
 export type AddEventEntryResult = AddEventEntryHold | AddEventEntryWrite;
 
-/** Engine-level transaction and attribution seam for the fixture-only writer. */
+const managedModeHold = Symbol('add_event_managed_mode_hold');
+
+/** Engine-level transaction, managed-mode guard and attribution seam for add_event. */
 export async function addEventEntry(
   engine: BrainEngine,
   transactionSql: (tx: BrainEngine) => SqlExecutor,
@@ -52,15 +56,36 @@ export async function addEventEntry(
   fixtureAllowed: boolean,
 ): Promise<AddEventEntryResult> {
   if (!fixtureAllowed) {
-    return { code: 'write_tool_not_enabled', field: 'engine', reason: 'Event-entry writes are enabled only on in-memory PGLite fixtures.' };
+    return { code: 'write_tool_not_enabled', field: 'engine', reason: 'Event-entry writes are enabled only on in-memory fixtures and on local on-disk PGLite brains through the live path.' };
   }
 
   const sourceId = params.source_id ?? 'default';
   const attribution = { ...ctx.attribution, trust: ctx.trust };
-  return engine.transaction(async tx => {
-    const write = () => addEventEntrySql(transactionSql(tx), tx, params); // gbrain-allow-direct-insert: fixture-only event-entry method; live write-through is deferred to slice 2a1b
-    return ctx.managed
-      ? withCoordinatedWrite(tx, [sourceId], write, attribution)
-      : withWriteAttribution(tx, attribution, write);
-  });
+  try {
+    return await engine.transaction(async tx => {
+      const managed = ctx.live === true
+        ? await readManagedMode(tx, { lock: 'share' }).catch(() => { throw managedModeHold; })
+        : false;
+      if (managed) throw managedModeHold;
+      const write = () => addEventEntrySql(transactionSql(tx), tx, params); // gbrain-allow-direct-insert: fixture and guarded local live event-entry path
+      return ctx.managed
+        ? withCoordinatedWrite(tx, [sourceId], write, attribution)
+        : withWriteAttribution(tx, attribution, write);
+    });
+  } catch (error) {
+    if (error === managedModeHold) {
+      return { code: 'write_tool_not_enabled', field: 'engine', reason: 'Event-entry writes are enabled only on in-memory fixtures and on local on-disk PGLite brains through the live path.' };
+    }
+    throw error;
+  }
+}
+
+/** Explicit local add_event doorway; the engine method owns disk, mode and attribution guards. */
+export function addEventLive(
+  engine: BrainEngine,
+  params: AddEventEntryParams,
+  attribution: WriteAttribution,
+  trust: WriteTrust,
+): Promise<AddEventEntryResult> {
+  return engine.addEventEntry(params, { attribution, trust, managed: false, live: true }); // gbrain-allow-direct-insert: live add_event wrapper; engine method enforces on-disk, managed and attribution guards
 }

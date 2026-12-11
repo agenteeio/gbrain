@@ -14,6 +14,7 @@ const postgresSource = read('src/core/postgres-engine.ts');
 describe('addEventEntry acceptance source contracts', () => {
   test('acceptance 1: typed input/output and timeline readback id', () => {
     expect(engineSource).toContain('addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext)');
+    expect(wrapperSource).toContain('live?: boolean;');
     expect(wrapperSource).toContain('Promise<AddEventEntryResult>');
     expect(engineSqlSource).toContain('RETURNING id');
     expect(engineSqlSource).toContain('source_page_id: Number(dedupExisting.source_page_id)');
@@ -53,15 +54,20 @@ describe('addEventEntry acceptance source contracts', () => {
 
   test('acceptance 6: managed and unmanaged paths stamp explicit attribution/trust', () => {
     expect(wrapperSource).toContain('engine.transaction(async tx =>');
+    expect(wrapperSource).toContain("readManagedMode(tx, { lock: 'share' })");
     expect(wrapperSource).toContain('withCoordinatedWrite(tx, [sourceId], write, attribution)');
     expect(wrapperSource).toContain('withWriteAttribution(tx, attribution, write)');
     expect(wrapperSource).toContain('trust: ctx.trust');
+    expect(wrapperSource).toContain('engine.addEventEntry(params, { attribution, trust, managed: false, live: true })');
+    expect(wrapperSource).toContain('live add_event wrapper; engine method enforces on-disk, managed and attribution guards');
+    expect(wrapperSource).toContain('if (error === managedModeHold)');
   });
 
-  test('acceptance 7: Postgres and saved-database PGLite refuse before transactions', () => {
-    expect(pgliteSource).toContain('!this._savedConfig?.database_path');
+  test('acceptance 7: Postgres stays closed and saved PGLite requires the explicit unmanaged live path', () => {
+    expect(pgliteSource).toContain('!this._savedConfig?.database_path || (ctx.live === true && !ctx.managed)');
     expect(postgresSource).toContain('params, ctx, false);');
     expect(wrapperSource.indexOf('if (!fixtureAllowed)')).toBeLessThan(wrapperSource.indexOf('engine.transaction(async tx =>'));
+    expect(wrapperSource).toContain('on local on-disk PGLite brains through the live path');
     expect(engineSqlSource).toContain('export async function addTimelineEntry(');
   });
 });
