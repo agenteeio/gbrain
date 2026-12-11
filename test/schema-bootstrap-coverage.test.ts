@@ -1084,6 +1084,12 @@ const COLUMN_EXEMPTIONS = new Set<string>([
   // migration v265 (Wave B PR 4) — conversation window anchor. Same precedent: the facts table is migration-created,
   // so no schema-blob forward reference can exist; nullable column plus a CHECK, no index or FK.
   'facts.source_window',
+  // migration v335 — redesign reason links. These nullable columns have no
+  // schema-blob index or FK forward reference; they are added by migration
+  // for facts and timeline preview reads, so bootstrap coverage is unnecessary.
+  'facts.caused_by_event',
+  'facts.source_page_id',
+  'timeline_entries.source_page_id',
   // v0.42.56.0 (migration v122, #2390) — Life Chronicle ontology columns.
   // Same precedent as facts.claim_metric et al: the `facts` table itself is
   // migration-created (absent from PGLITE_SCHEMA_SQL), so no schema-blob

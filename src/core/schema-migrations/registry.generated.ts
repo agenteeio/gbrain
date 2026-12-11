@@ -334,6 +334,7 @@ import { v330 } from './v330-entity-identity-reviews-evidence.ts';
 import { v332 } from './v332-facts-kind-spec.ts';
 import { v333 } from './v333-validate-facts-kind-check.ts';
 import { v334 } from './v334-timeline-trust-tier-unsourced.ts';
+import { v335 } from './v335-redesign-reason-link-columns.ts';
 
 // Array order is historical (see HISTORICAL_ARRAY_ORDER in the generator); the
 // runner sorts by version before applying.
@@ -666,4 +667,5 @@ export const MIGRATIONS: Migration[] = [
   v332,
   v333,
   v334,
+  v335,
 ];

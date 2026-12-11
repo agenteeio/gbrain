@@ -97,7 +97,7 @@ async function sideTableCount(): Promise<number> {
 
 describe('timeline trust tier unsourced migration v334 and C08 backfill', () => {
   test('registers idempotently and accepts the six old tiers plus unsourced only', async () => {
-    expect(LATEST_VERSION).toBe(334);
+    expect(LATEST_VERSION).toBe(335);
     expect(v334?.name).toBe('timeline_trust_tier_unsourced');
     expect(v334?.idempotent).toBe(true);
     expect((await constraintDefinition()).toLowerCase()).toContain('unsourced');

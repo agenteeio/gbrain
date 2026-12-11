@@ -153,7 +153,7 @@
       "fact_withdrawals.fact_withdrawals_visibility_check": "c CHECK ((visibility = ANY (ARRAY['private'::text, 'world'::text])))",
       "facts.facts_attributed_to_check": "c CHECK ((attributed_to = ANY (ARRAY['user'::text, 'assistant'::text, 'other'::text])))",
       "facts.facts_confidence_check": "c CHECK (((confidence >= (0)::double precision) AND (confidence <= (1)::double precision)))",
-      "facts.facts_kind_check": "c CHECK ((kind = ANY (ARRAY['event'::text, 'preference'::text, 'commitment'::text, 'belief'::text, 'fact'::text, 'idea'::text])))",
+      "facts.facts_kind_check": "c CHECK ((kind = ANY (ARRAY['event'::text, 'preference'::text, 'commitment'::text, 'belief'::text, 'fact'::text, 'idea'::text, 'state'::text, 'rule'::text, 'metric'::text])))",
       "facts.facts_notability_check": "c CHECK ((notability = ANY (ARRAY['high'::text, 'medium'::text, 'low'::text])))",
       "facts.facts_pkey": "p PRIMARY KEY (id)",
       "facts.facts_source_id_fkey": "f FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE",
@@ -162,6 +162,7 @@
       "facts.facts_trust_tier_check": "c CHECK ((trust_tier = ANY (ARRAY['user_confirmed'::text, 'operator_curated'::text, 'tool_observed'::text, 'agent_written'::text, 'unknown'::text, 'external_untrusted'::text])))",
       "facts.facts_visibility_check": "c CHECK ((visibility = ANY (ARRAY['private'::text, 'world'::text])))",
       "facts.trust_generation_update": "t TRIGGER DEFERRABLE INITIALLY DEFERRED",
+      "facts_kind_backfill_v332.facts_kind_backfill_v332_pkey": "p PRIMARY KEY (fact_id)",
       "files.files_page_id_fkey": "f FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE SET NULL",
       "files.files_pkey": "p PRIMARY KEY (id)",
       "files.files_source_id_fkey": "f FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE",
@@ -578,8 +579,9 @@
       "timeline_entries.timeline_entries_event_page_id_fkey": "f FOREIGN KEY (event_page_id) REFERENCES pages(id) ON DELETE CASCADE",
       "timeline_entries.timeline_entries_page_id_fkey": "f FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE",
       "timeline_entries.timeline_entries_pkey": "p PRIMARY KEY (id)",
-      "timeline_entries.timeline_entries_trust_tier_check": "c CHECK ((trust_tier = ANY (ARRAY['user_confirmed'::text, 'operator_curated'::text, 'tool_observed'::text, 'agent_written'::text, 'unknown'::text, 'external_untrusted'::text])))",
+      "timeline_entries.timeline_entries_trust_tier_check": "c CHECK ((trust_tier = ANY (ARRAY['user_confirmed'::text, 'operator_curated'::text, 'tool_observed'::text, 'agent_written'::text, 'unknown'::text, 'external_untrusted'::text, 'unsourced'::text])))",
       "timeline_entries.trust_generation_update": "t TRIGGER DEFERRABLE INITIALLY DEFERRED",
+      "timeline_unsourced_backfill_c08.timeline_unsourced_backfill_c08_pkey": "p PRIMARY KEY (entry_id)",
       "trust_allow_rules.trust_allow_rules_pkey": "p PRIMARY KEY (id)",
       "trust_allow_rules.trust_allow_rules_reason_check": "c CHECK (((reason IS NULL) OR (length(reason) <= 500)))",
       "trust_allow_rules.trust_allow_rules_reason_family_check": "c CHECK (((reason_family IS NULL) OR (reason_family = ANY (ARRAY['override'::text, 'standing_instruction'::text, 'exfiltration'::text, 'credential'::text]))))",
@@ -701,7 +703,7 @@
       "gbrain_stamp_revision_attribution()": "RETURNS trigger kind=f lang=plpgsql volatility=v secdef=false config=[search_path=pg_catalog, public, pg_temp] body_sha256=d446ed1145d8bb9c93cb0ca4aa076a5dc7a5fe07b3e79518adaf1b17b0a51216",
       "gbrain_stamp_trust_tier()": "RETURNS trigger kind=f lang=plpgsql volatility=v secdef=false config=[search_path=pg_catalog, public, pg_temp] body_sha256=97d9a8ab7fde70e547ae7bbc87fa3dd749de18e81ffc013f78af3976ee6bd7e3",
       "gbrain_stamp_version_attribution()": "RETURNS trigger kind=f lang=plpgsql volatility=v secdef=false config=[search_path=pg_catalog, public, pg_temp] body_sha256=1f8fcf3492a9276c52541f6d353d6c709a123b6db4c84bb9a60d77a82fa1672f",
-      "gbrain_stamp_write_attribution()": "RETURNS trigger kind=f lang=plpgsql volatility=v secdef=false config=[search_path=pg_catalog, public, pg_temp] body_sha256=e2dbafe65571fedcadc0441415f58fb5b5209b4c9cefa50e4855f58f0452327c",
+      "gbrain_stamp_write_attribution()": "RETURNS trigger kind=f lang=plpgsql volatility=v secdef=false config=[search_path=pg_catalog, public, pg_temp] body_sha256=770ea1f49ee71e198f32fa2a8a6ab1a445f645034d0e345ab1af8d706bd6f8ff",
       "gbrain_try_jsonb(input text)": "RETURNS jsonb kind=f lang=plpgsql volatility=i secdef=false config=[search_path=pg_catalog, public, pg_temp] body_sha256=11b96a0400158fcb3dbd84255985cd11e473688c53fff64ebf92602fceccbedf",
       "update_chunk_search_vector()": "RETURNS trigger kind=f lang=plpgsql volatility=v secdef=false config=[search_path=pg_catalog, public, pg_temp] body_sha256=3ffbe1c80104ca23fb2581cfdb67541b31769cc5af9dcd1c8b84f8c3844275f4",
       "update_page_search_vector()": "RETURNS trigger kind=f lang=plpgsql volatility=v secdef=false config=[search_path=pg_catalog, public, pg_temp] body_sha256=17f46ae9b759422e14ac02baa9cd3756687c2591b297cc941e8a6d3f7c8b1088"
@@ -891,6 +893,9 @@
         "<current_role> -> <current_role> WITH GRANT OPTION: DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE"
       ],
       "facts": [
+        "<current_role> -> <current_role> WITH GRANT OPTION: DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE"
+      ],
+      "facts_kind_backfill_v332": [
         "<current_role> -> <current_role> WITH GRANT OPTION: DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE"
       ],
       "files": [
@@ -1250,6 +1255,9 @@
       "timeline_entries": [
         "<current_role> -> <current_role> WITH GRANT OPTION: DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE"
       ],
+      "timeline_unsourced_backfill_c08": [
+        "<current_role> -> <current_role> WITH GRANT OPTION: DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE"
+      ],
       "trust_allow_rules": [
         "<current_role> -> <current_role> WITH GRANT OPTION: DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE"
       ],
@@ -1417,6 +1425,7 @@
       "fact_relink_attempts_outcome_idx": "CREATE INDEX fact_relink_attempts_outcome_idx ON public.fact_relink_attempts USING btree (source_id, outcome, attempted_at)",
       "fact_relink_attempts_pkey": "CREATE UNIQUE INDEX fact_relink_attempts_pkey ON public.fact_relink_attempts USING btree (source_id, fact_id)",
       "fact_withdrawals_pkey": "CREATE UNIQUE INDEX fact_withdrawals_pkey ON public.fact_withdrawals USING btree (source_id, visibility, subject, fact_hash)",
+      "facts_kind_backfill_v332_pkey": "CREATE UNIQUE INDEX facts_kind_backfill_v332_pkey ON public.facts_kind_backfill_v332 USING btree (fact_id)",
       "facts_pkey": "CREATE UNIQUE INDEX facts_pkey ON public.facts USING btree (id)",
       "facts_typed_claim_idx": "CREATE INDEX facts_typed_claim_idx ON public.facts USING btree (entity_slug, claim_metric, valid_from) WHERE (claim_metric IS NOT NULL)",
       "files_pkey": "CREATE UNIQUE INDEX files_pkey ON public.files USING btree (id)",
@@ -1801,6 +1810,7 @@
       "think_ab_results_pkey": "CREATE UNIQUE INDEX think_ab_results_pkey ON public.think_ab_results USING btree (id)",
       "think_ab_results_recent_idx": "CREATE INDEX think_ab_results_recent_idx ON public.think_ab_results USING btree (source_id, ran_at DESC)",
       "timeline_entries_pkey": "CREATE UNIQUE INDEX timeline_entries_pkey ON public.timeline_entries USING btree (id)",
+      "timeline_unsourced_backfill_c08_pkey": "CREATE UNIQUE INDEX timeline_unsourced_backfill_c08_pkey ON public.timeline_unsourced_backfill_c08 USING btree (entry_id)",
       "trust_allow_rules_active_idx": "CREATE INDEX trust_allow_rules_active_idx ON public.trust_allow_rules USING btree (source_id) WHERE (removed_at IS NULL)",
       "trust_allow_rules_active_unique": "CREATE UNIQUE INDEX trust_allow_rules_active_unique ON public.trust_allow_rules USING btree (source_id, COALESCE(uri_prefix, ''::text), COALESCE(reason_family, ''::text)) WHERE (removed_at IS NULL)",
       "trust_allow_rules_pkey": "CREATE UNIQUE INDEX trust_allow_rules_pkey ON public.trust_allow_rules USING btree (id)",
@@ -2906,7 +2916,18 @@
           "41 attributed_to text/text NULL",
           "42 trust_tier text/text NOT NULL DEFAULT 'unknown'::text",
           "43 write_origin jsonb/jsonb NULL",
-          "44 source_window jsonb/jsonb NULL"
+          "44 source_window jsonb/jsonb NULL",
+          "45 caused_by_event integer/int4 NULL",
+          "46 source_page_id integer/int4 NULL"
+        ],
+        "flags": "relkind=r rls=false force_rls=false"
+      },
+      "facts_kind_backfill_v332": {
+        "columns": [
+          "1 fact_id bigint/int8 NOT NULL",
+          "2 old_kind text/text NOT NULL",
+          "3 new_kind text/text NOT NULL",
+          "4 backfilled_at timestamp with time zone/timestamptz NULL DEFAULT now()"
         ],
         "flags": "relkind=r rls=false force_rls=false"
       },
@@ -4810,7 +4831,17 @@
           "14 last_write_principal_id text/text NULL",
           "15 last_written_at timestamp with time zone/timestamptz NULL",
           "16 trust_tier text/text NOT NULL DEFAULT 'unknown'::text",
-          "17 write_origin jsonb/jsonb NULL"
+          "17 write_origin jsonb/jsonb NULL",
+          "18 source_page_id integer/int4 NULL"
+        ],
+        "flags": "relkind=r rls=false force_rls=false"
+      },
+      "timeline_unsourced_backfill_c08": {
+        "columns": [
+          "1 entry_id integer/int4 NOT NULL",
+          "2 old_source text/text NULL",
+          "3 old_trust_tier text/text NULL",
+          "4 backfilled_at timestamp with time zone/timestamptz NULL DEFAULT now()"
         ],
         "flags": "relkind=r rls=false force_rls=false"
       },
