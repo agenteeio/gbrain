@@ -113,6 +113,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          CI_RUNNER: ${{ vars.AGENTEE_CI_RUNNER || '["ubuntu-latest"]' }}
         run: |
           set -euo pipefail
           rust=true
@@ -124,7 +125,7 @@ jobs:
               grep -Eq '^(rust/|src/core/rust-engine(\.ts$|/))' <<< "$files" || macos=false
             fi
           fi
-          linux='{"target":"linux-x64-glibc","runner":"ubicloud-standard-4-ubuntu-2404"}'
+          linux='{"target":"linux-x64-glibc","runner":'"$CI_RUNNER"'}'
           # Unverified before the first CI run: the dylib name (libgbrain_napi.dylib) and Bun
           # loading an unsigned .node with process.dlopen.
           darwin='{"target":"darwin-arm64","runner":"macos-26"}'
