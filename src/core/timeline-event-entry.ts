@@ -82,7 +82,7 @@ export async function addEventEntry(
 
 /** Explicit local add_event doorway; the engine method owns disk, mode and attribution guards. */
 export function addEventLive(
-  engine: BrainEngine,
+  engine: Pick<BrainEngine, 'addEventEntry'>,
   params: AddEventEntryParams,
   attribution: WriteAttribution,
   trust: WriteTrust,

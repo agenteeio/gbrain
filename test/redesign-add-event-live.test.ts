@@ -103,10 +103,11 @@ describe('addEventLive on local on-disk PGLite', () => {
       ]);
     }));
     for (const [left, right] of pairs) {
-      expect(left).not.toHaveProperty('code');
-      expect(right).not.toHaveProperty('code');
+      if ('code' in left || 'code' in right) {
+        throw new Error('expected both duplicate event writes to succeed');
+      }
       expect([left, right].filter(row => !('code' in row) && row.inserted)).toHaveLength(1);
-      expect(left).toHaveProperty('id', right.id);
+      expect(left.id).toBe(right.id);
     }
     expect(await rowCount(db, 'people/parallel-target')).toBe(20);
   });
