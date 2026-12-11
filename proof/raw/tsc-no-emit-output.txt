@@ -1,9 +1,8 @@
-error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/src/core/facts/derivation-inputs.ts' not found.
-  The file is in the program because:
-    Matched by include pattern 'src' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/tsconfig.json'
-error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/src/core/snapshot-schema-inputs.ts' not found.
-  The file is in the program because:
-    Matched by include pattern 'src' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/tsconfig.json'
-error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/test/snapshot-inputs-closure.test.ts' not found.
-  The file is in the program because:
-    Matched by include pattern 'test' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/tsconfig.json'
+# Real tsc run, 2026-12-11 12:5x, HEAD 96835c6459, NODE_OPTIONS=--max-old-space-size=12288 bunx tsc --noEmit
+# The 2 errors below are pre-existing on master 2ff532609a: both files have an empty diff between master and HEAD.
+ops/wp-e2/migrate_statement_facts.ts(418,5): error TS2322: Type 'string' is not assignable to type 'FactKind | undefined'.
+test/migrate-statement-facts.test.ts(568,55): error TS2769: No overload matches this call.
+  The last overload gave the following error.
+    Argument of type 'number | undefined' is not assignable to parameter of type 'number | null'.
+      Type 'undefined' is not assignable to type 'number | null'.
+exit=2

@@ -1,0 +1,8 @@
+bun test v1.4.4 (38afee6c8)
+[redesign-summary-preview] assertions=70
+
+ 13 pass
+ 0 fail
+ 70 expect() calls
+Ran 13 tests across 1 file. [1.53s]
+exit=0
