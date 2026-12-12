@@ -7,31 +7,16 @@
  * acceptance checks 1–7 when those modules are available.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import type { PGLiteEngine } from '../src/core/pglite-engine.ts';
-import { resetPgliteState } from './helpers/reset-pglite.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { PGLiteEngine as PGLiteEngineType } from '../src/core/pglite-engine.ts';
 import type {
   AddEventEntryContext, AddEventEntryParams, AddEventEntryResult, AddEventEntryWrite, BrainEngine,
 } from '../src/core/engine.ts';
+import { resetPgliteState } from './helpers/reset-pglite.ts';
 
 let requestSequence = 0;
-let memoryFixture: PGLiteEngine | undefined;
-
-beforeAll(async () => {
-  const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
-  memoryFixture = new PGLiteEngine();
-  await memoryFixture.connect({});
-  await memoryFixture.initSchema();
-});
-
-afterAll(async () => {
-  await memoryFixture?.disconnect();
-});
-
-beforeEach(async () => {
-  if (!memoryFixture) throw new Error('in-memory PGLite fixture did not initialize');
-  await resetPgliteState(memoryFixture);
-});
-
 function context(managed = false, principalId = 'add-event-fixture'): AddEventEntryContext {
   requestSequence += 1;
   const suffix = String(requestSequence).padStart(12, '0');
@@ -43,11 +28,6 @@ function context(managed = false, principalId = 'add-event-fixture'): AddEventEn
     trust: { tier: 'agent_written' as const, origin: null },
     managed,
   };
-}
-
-async function withMemoryFixture(fn: (engine: BrainEngine) => Promise<void>): Promise<void> {
-  if (!memoryFixture) throw new Error('in-memory PGLite fixture did not initialize');
-  await fn(memoryFixture);
 }
 
 async function makeSource(engine: BrainEngine, sourceId: string): Promise<void> {
@@ -107,6 +87,42 @@ function expectWrite(result: AddEventEntryResult): asserts result is AddEventEnt
 }
 
 describe('addEventEntry runtime acceptance checks', () => {
+  let engine!: PGLiteEngineType;
+  let disk!: PGLiteEngineType;
+  let scratch = '';
+
+  beforeAll(async () => {
+    const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
+    engine = new PGLiteEngine();
+    await engine.connect({});
+    await engine.initSchema();
+
+    scratch = mkdtempSync(join(tmpdir(), 'gbrain-add-event-disk-'));
+    disk = new PGLiteEngine();
+    await disk.connect({ database_path: join(scratch, 'brain.pglite') });
+    await disk.initSchema();
+  });
+
+  beforeEach(async () => {
+    await resetPgliteState(engine);
+  });
+
+  afterAll(async () => {
+    try {
+      await engine.disconnect();
+    } finally {
+      try {
+        await disk.disconnect();
+      } finally {
+        if (scratch) rmSync(scratch, { recursive: true, force: true });
+      }
+    }
+  });
+
+  async function withMemoryFixture(fn: (engine: BrainEngine) => Promise<void>): Promise<void> {
+    await fn(engine);
+  }
+
   test('acceptance 1 and 2: insert, readback, repeat, concurrent duplicate and distinct summaries', async () => {
     await withMemoryFixture(async engine => {
       const sourcePageId = await makePage(engine, 'notes/event-source');
@@ -381,30 +397,26 @@ describe('addEventEntry runtime acceptance checks', () => {
       const unmanaged = await engine.addEventEntry(params('people/unmanaged-attribution-target', sourcePageId), unmanagedContext);
       const managedContext = context(true, 'add-event-managed');
       await engine.executeRaw('UPDATE persistence_brain SET enabled=true WHERE singleton=1');
-      try {
-        const managed = await engine.addEventEntry(params('people/managed-attribution-target', sourcePageId), managedContext);
-        expectWrite(unmanaged);
-        expectWrite(managed);
+      const managed = await engine.addEventEntry(params('people/managed-attribution-target', sourcePageId), managedContext);
+      expectWrite(unmanaged);
+      expectWrite(managed);
 
-        for (const [result, ctx] of [[unmanaged, unmanagedContext], [managed, managedContext]] as const) {
-          const [row] = await engine.executeRaw<{
-            request_id: string | null; principal_kind: string | null; principal_id: string | null; tier: string | null;
-          }>(`SELECT write_request_id::text AS request_id, write_principal_kind AS principal_kind,
-            write_principal_id AS principal_id, trust_tier AS tier FROM timeline_entries WHERE id=$1`, [result.id]);
-          expect(row).toMatchObject({
-            request_id: ctx.attribution.requestId,
-            principal_kind: ctx.attribution.principal.kind,
-            principal_id: ctx.attribution.principal.id,
-            tier: 'agent_written',
-          });
-        }
-      } finally {
-        await engine.executeRaw('UPDATE persistence_brain SET enabled=false WHERE singleton=1');
+      for (const [result, ctx] of [[unmanaged, unmanagedContext], [managed, managedContext]] as const) {
+        const [row] = await engine.executeRaw<{
+          request_id: string | null; principal_kind: string | null; principal_id: string | null; tier: string | null;
+        }>(`SELECT write_request_id::text AS request_id, write_principal_kind AS principal_kind,
+          write_principal_id AS principal_id, trust_tier AS tier FROM timeline_entries WHERE id=$1`, [result.id]);
+        expect(row).toMatchObject({
+          request_id: ctx.attribution.requestId,
+          principal_kind: ctx.attribution.principal.kind,
+          principal_id: ctx.attribution.principal.id,
+          tier: 'agent_written',
+        });
       }
     });
   });
 
-  test('acceptance 7: Postgres and Rust remain closed; legacy timeline insert remains unchanged', async () => {
+  test('acceptance 7: unsupported engines stay closed; on-disk PGLite refuses direct calls; legacy timeline insert remains unchanged', async () => {
     const { addEventLive } = await import('../src/core/timeline-event-entry.ts');
     const { PostgresEngine } = await import('../src/core/postgres-engine.ts');
     const postgres = new PostgresEngine();
@@ -412,9 +424,14 @@ describe('addEventEntry runtime acceptance checks', () => {
     let queries = 0;
     (postgres as any).transaction = async () => { transactions += 1; throw new Error('transaction must not start'); };
     (postgres as any).executeRaw = async () => { queries += 1; throw new Error('query must not run'); };
-    const postgresContext = context();
-    const postgresResult = await addEventLive(postgres, params('people/not-read', 123), postgresContext.attribution, postgresContext.trust);
+    const postgresResult = await postgres.addEventEntry(params('people/not-read', 123), context());
     expectHold(postgresResult, 'write_tool_not_enabled');
+    expect(transactions).toBe(0);
+
+    const postgresContext = context();
+    const postgresLiveResult = await addEventLive(
+      postgres, params('people/not-read', 123), postgresContext.attribution, postgresContext.trust);
+    expectHold(postgresLiveResult, 'write_tool_not_enabled');
     expect(transactions).toBe(0);
     expect(queries).toBe(0);
 
@@ -423,6 +440,12 @@ describe('addEventEntry runtime acceptance checks', () => {
     const rustContext = context();
     await expect(addEventLive(rust, params('people/not-read', 123), rustContext.attribution, rustContext.trust))
       .rejects.toMatchObject({ code: 'engine_capability_missing' });
+
+    const sourcePageId = await makePage(disk, 'notes/disk-source');
+    await makePage(disk, 'people/disk-target');
+    const diskResult = await disk.addEventEntry(params('people/disk-target', sourcePageId), context());
+    expectHold(diskResult, 'write_tool_not_enabled');
+    expect(await rowCount(disk, 'people/disk-target')).toBe(0);
 
     await withMemoryFixture(async engine => {
       await makePage(engine, 'people/legacy-timeline-target');
