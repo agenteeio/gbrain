@@ -1,0 +1,33 @@
+$ bash scripts/check-test-isolation.sh
+ERROR: test/dream-store-facts-c31.test.ts
+       rule R1: process.env mutation; use withEnv() or rename to *.serial.test.ts
+         64:  process.env.HOME = isolatedHome;
+         73:    if (originalHome === undefined) delete process.env.HOME;
+         74:    else process.env.HOME = originalHome;
+ERROR: test/strip-dreaming-blocks.test.ts
+       rule R1: process.env mutation; use withEnv() or rename to *.serial.test.ts
+         101:  process.env.HOME = isolatedHome;
+         112:    if (originalHome === undefined) delete process.env.HOME;
+         113:    else process.env.HOME = originalHome;
+
+check-test-isolation: FAIL (2 violation(s))
+
+Fix:
+  - For env mutations, use withEnv() from test/helpers/with-env.ts
+  - For mock.module(), rename to *.serial.test.ts (quarantine)
+  - For PGLiteEngine, follow the canonical pattern in
+    test/helpers/reset-pglite.ts JSDoc and CLAUDE.md.
+  - For configureGateway(), call resetGateway() in afterAll; it
+    puts back the preload's baseline gateway for the next file.
+  - For currentExitCode(), reset the verdict in beforeEach (or right
+    before the run it checks) with _resetCliExitVerdictForTests().
+  - For __unconfigureGatewayForTests(), call resetGateway() in
+    afterEach or afterAll; it puts back the preload's baseline gateway.
+  - For a scratch directory, use mkdtempSync(join(tmpdir(), '...')).
+  - For a process-global hook (R9), call its named undo from afterEach
+    or afterAll.
+
+Or, if this is a baseline file from before the lint shipped,
+add it to scripts/check-test-isolation.allowlist (with a TODO
+comment naming the sweep PR that will remove it).
+error: script "check:test-isolation" exited with code 1
