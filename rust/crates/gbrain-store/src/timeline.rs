@@ -36,6 +36,9 @@ pub(crate) struct TimelineRecord {
     pub detail: String,
     #[serde(default)]
     pub event_page_id: Option<u64>,
+    /// Nullable `INTEGER` provenance column; older records have no value.
+    #[serde(default)]
+    pub source_page_id: Option<u64>,
     pub created_at_us: i64,
 }
 
@@ -55,6 +58,7 @@ impl TimelineRecord {
             "summary": self.summary,
             "detail": self.detail,
             "event_page_id": self.event_page_id,
+            "source_page_id": self.source_page_id,
             "created_at": iso(self.created_at_us),
         })
     }
@@ -338,6 +342,7 @@ impl Store {
                     summary: clean(summary),
                     detail: clean(entry.detail.as_deref().unwrap_or("")),
                     event_page_id: None,
+                    source_page_id: None,
                     created_at_us: self.env.now_micros(),
                 },
             )
@@ -389,6 +394,7 @@ impl Store {
                     summary: clean(summary),
                     detail: clean(entry.detail.as_deref().unwrap_or("")),
                     event_page_id: None,
+                    source_page_id: None,
                     created_at_us: now,
                 };
                 if insert_entry(tx, record)? {
@@ -497,8 +503,18 @@ mod tests {
             summary: summary.into(),
             detail: String::new(),
             event_page_id: None,
+            source_page_id: None,
             created_at_us: at,
         }
+    }
+
+    #[test]
+    fn timeline_json_keeps_nullable_source_page_id_as_a_number() {
+        let mut record = entry(1, 2, "2026-01-02", "summary", 10);
+        assert_eq!(record.to_json()["source_page_id"], json!(null));
+
+        record.source_page_id = Some(17);
+        assert_eq!(record.to_json()["source_page_id"], json!(17));
     }
 
     fn entries(store: &Store, slug: &str) -> Vec<Value> {

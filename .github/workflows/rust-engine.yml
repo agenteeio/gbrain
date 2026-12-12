@@ -96,7 +96,7 @@ jobs:
   # pull request every output is the full set. On a pull request whose file list cannot be read
   # (the API stops at 3000 files, or the call fails), everything runs.
   scope:
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ${{ fromJSON(vars.AGENTEE_CI_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -113,6 +113,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          CI_RUNNER: ${{ vars.AGENTEE_CI_RUNNER || '["ubuntu-latest"]' }}
         run: |
           set -euo pipefail
           rust=true
@@ -124,7 +125,7 @@ jobs:
               grep -Eq '^(rust/|src/core/rust-engine(\.ts$|/))' <<< "$files" || macos=false
             fi
           fi
-          linux='{"target":"linux-x64-glibc","runner":"ubicloud-standard-4-ubuntu-2404"}'
+          linux='{"target":"linux-x64-glibc","runner":'"$CI_RUNNER"'}'
           # Unverified before the first CI run: the dylib name (libgbrain_napi.dylib) and Bun
           # loading an unsigned .node with process.dlopen.
           darwin='{"target":"darwin-arm64","runner":"macos-26"}'
@@ -136,7 +137,7 @@ jobs:
   checks:
     name: Format, clippy, unit tests, cargo-deny
     needs: scope
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ${{ fromJSON(vars.AGENTEE_CI_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 25
     steps:
       - id: checkout
@@ -309,7 +310,7 @@ jobs:
     name: Keyword search goldens match PostgreSQL 18.6
     needs: scope
     if: github.event_name != 'schedule' && needs.scope.outputs.rust == 'true'
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ${{ fromJSON(vars.AGENTEE_CI_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 15
     steps:
       - id: checkout
@@ -348,7 +349,7 @@ jobs:
   without-rust:
     name: Builds and runs with no Rust installed
     if: github.event_name != 'schedule'
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ${{ fromJSON(vars.AGENTEE_CI_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     steps:
       - id: checkout
