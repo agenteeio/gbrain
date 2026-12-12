@@ -114,12 +114,15 @@ const add_event: Operation = {
       ...(typeof p.caused_by_event === 'number' ? { event_page_id: p.caused_by_event } : {}),
     };
 
-    return addEventLive(ctx.engine, params, {
+    const result = await addEventLive(ctx.engine, params, {
       attribution: { ...attribution, trust },
       trust,
       managed: false,
       live: true,
     });
+    if ('code' in result) throw opError(result.code as Parameters<typeof opError>[0], result.reason,
+      `No event was written; resolve the ${result.field} hold before retrying.`, { reason: result.reason });
+    return result;
   },
   cliHints: { name: 'add-event', positional: ['page_slug', 'date', 'summary'] },
 };
