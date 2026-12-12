@@ -6,13 +6,15 @@
  * modules. Runtime cases import the real PGLite/Postgres engines and cover
  * acceptance checks 1–7 when those modules are available.
  */
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { PGLiteEngine as PGLiteEngineType } from '../src/core/pglite-engine.ts';
 import type {
   AddEventEntryContext, AddEventEntryParams, AddEventEntryResult, AddEventEntryWrite, BrainEngine,
 } from '../src/core/engine.ts';
+import { resetPgliteState } from './helpers/reset-pglite.ts';
 
 let requestSequence = 0;
 function context(managed = false, principalId = 'add-event-fixture'): AddEventEntryContext {
@@ -26,15 +28,6 @@ function context(managed = false, principalId = 'add-event-fixture'): AddEventEn
     trust: { tier: 'agent_written' as const, origin: null },
     managed,
   };
-}
-
-async function withMemoryFixture(fn: (engine: BrainEngine) => Promise<void>): Promise<void> {
-  const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
-  const engine = new PGLiteEngine();
-  await engine.connect({});
-  await engine.initSchema();
-  try { await fn(engine); }
-  finally { await engine.disconnect(); }
 }
 
 async function makeSource(engine: BrainEngine, sourceId: string): Promise<void> {
@@ -94,6 +87,42 @@ function expectWrite(result: AddEventEntryResult): asserts result is AddEventEnt
 }
 
 describe('addEventEntry runtime acceptance checks', () => {
+  let engine!: PGLiteEngineType;
+  let disk!: PGLiteEngineType;
+  let scratch = '';
+
+  beforeAll(async () => {
+    const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
+    engine = new PGLiteEngine();
+    await engine.connect({});
+    await engine.initSchema();
+
+    scratch = mkdtempSync(join(tmpdir(), 'gbrain-add-event-disk-'));
+    disk = new PGLiteEngine();
+    await disk.connect({ database_path: join(scratch, 'brain.pglite') });
+    await disk.initSchema();
+  });
+
+  beforeEach(async () => {
+    await resetPgliteState(engine);
+  });
+
+  afterAll(async () => {
+    try {
+      await engine.disconnect();
+    } finally {
+      try {
+        await disk.disconnect();
+      } finally {
+        if (scratch) rmSync(scratch, { recursive: true, force: true });
+      }
+    }
+  });
+
+  async function withMemoryFixture(fn: (engine: BrainEngine) => Promise<void>): Promise<void> {
+    await fn(engine);
+  }
+
   test('acceptance 1 and 2: insert, readback, repeat, concurrent duplicate and distinct summaries', async () => {
     await withMemoryFixture(async engine => {
       const sourcePageId = await makePage(engine, 'notes/event-source');
@@ -396,21 +425,11 @@ describe('addEventEntry runtime acceptance checks', () => {
     expectHold(postgresResult, 'write_tool_not_enabled');
     expect(transactions).toBe(0);
 
-    const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
-    const scratch = mkdtempSync(join(tmpdir(), 'gbrain-add-event-disk-'));
-    const disk = new PGLiteEngine();
-    try {
-      await disk.connect({ database_path: join(scratch, 'brain.pglite') });
-      await disk.initSchema();
-      const sourcePageId = await makePage(disk, 'notes/disk-source');
-      await makePage(disk, 'people/disk-target');
-      const diskResult = await disk.addEventEntry(params('people/disk-target', sourcePageId), context());
-      expectHold(diskResult, 'write_tool_not_enabled');
-      expect(await rowCount(disk, 'people/disk-target')).toBe(0);
-    } finally {
-      await disk.disconnect();
-      rmSync(scratch, { recursive: true, force: true });
-    }
+    const sourcePageId = await makePage(disk, 'notes/disk-source');
+    await makePage(disk, 'people/disk-target');
+    const diskResult = await disk.addEventEntry(params('people/disk-target', sourcePageId), context());
+    expectHold(diskResult, 'write_tool_not_enabled');
+    expect(await rowCount(disk, 'people/disk-target')).toBe(0);
 
     await withMemoryFixture(async engine => {
       await makePage(engine, 'people/legacy-timeline-target');

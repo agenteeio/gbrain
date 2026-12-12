@@ -1,0 +1,899 @@
+bun test v1.4.4 (38afee6c8)
+
+test/redesign-add-event-engine.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+error: EPERM reading "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts"
+-------------------------------
+
+
+test/export-surface-golden.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+error: EPERM reading "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/snapshot-schema-inputs.ts"
+-------------------------------
+
+
+test/redesign-add-event-engine-contract.test.ts:
+(pass) addEventEntry acceptance source contracts > acceptance 1: typed input/output and timeline readback id [0.32ms]
+(pass) addEventEntry acceptance source contracts > acceptance 2: repeat and concurrent dedup resolve the stored row [0.07ms]
+(pass) addEventEntry acceptance source contracts > acceptance 3: typed validation holds precede insertion [0.07ms]
+(pass) addEventEntry acceptance source contracts > acceptance 4: private lineage and input reader/folder scope stay fenced [0.05ms]
+(pass) addEventEntry acceptance source contracts > acceptance 5: event-date collisions and changed pointers have typed holds [0.04ms]
+(pass) addEventEntry acceptance source contracts > acceptance 6: managed and unmanaged paths stamp explicit attribution/trust [0.02ms]
+(pass) addEventEntry acceptance source contracts > acceptance 7: Postgres and saved-database PGLite refuse before transactions [0.08ms]
+
+ 7 pass
+ 2 fail
+ 2 errors
+ 33 expect() calls
+Ran 9 tests across 3 files. [319.00ms]
+$ bash scripts/run-verify-parallel.sh
+[verify-parallel] snapshot build failed (non-fatal) — tests run with cold init
+[verify-parallel] running 104 checks: 103 in the pool, then 1 solo (pool=10, timeout=120s, logs=/var/folders/m7/fvlvkh6s4wxbybg4zbm8klw80000gn/T//gbrain-verify-WmlHKP)
+[verify-parallel] slowest checks (wall seconds, see outcomes.tsv): check:newlines 29s, check:module-size 23s, typecheck 12s, check:privacy 11s, check:test-isolation 7s
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+❌ verify failed: 41/104 checks did not pass
+Failed: typecheck check:admin-build check:wasm check:pglite-embedded check:skills-embedded check:orphan-modules check:agent-contract check:test-placeholders check:skill-brain-first check:test-isolation check:test-env-opt-ins check:postgres-lanes check:weight-coverage check:jsonb check:jsonb-params check:tool-catalog check:getpage-scope check:relative-dotdot check:origin-assignment check:batch-audit-site check:plugin-tree check:skill-refs check:core-guard-coverage check:function-size check:item-allowlist-catches check:ai-sdk-importers check:durable-flush check:schema-error-predicates check:windows-hide check:engine-raw-sql-ratchet check:engine-kind-branches check:core-world-reads check:derived-census check:page-body-readers check:chunk-visibility check:remote-privacy-reads check:engine-sql-brands check:public-surface check:structural-manifest check:regen-all check:guard-self-test
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- typecheck (rc=1) ---
+$ node --max-old-space-size=8192 node_modules/typescript/bin/tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/gbrain-typecheck.tsbuildinfo
+error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts' not found.
+  The file is in the program because:
+    Matched by include pattern 'src' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/tsconfig.json'
+error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/snapshot-schema-inputs.ts' not found.
+  The file is in the program because:
+    Matched by include pattern 'src' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/tsconfig.json'
+error TS6053: File '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/test/snapshot-inputs-closure.test.ts' not found.
+  The file is in the program because:
+    Matched by include pattern 'test' in '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/tsconfig.json'
+error: script "typecheck" exited with code 1
+
+--- check:admin-build (rc=1) ---
+$ bash scripts/check-admin-build.sh
+bun install v1.4.4 (38afee6c8)
+EPERM: failed copying files from cache to destination for package @babel/helpers
+
+Failed to install 1 package
+[32.00ms] done
+error: script "check:admin-build" exited with code 1
+
+--- check:wasm (rc=1) ---
+$ bash scripts/check-wasm-embedded.sh
+cp: /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/snapshot-schema-inputs.ts: Operation not permitted
+cp: /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts: Operation not permitted
+error: script "check:wasm" exited with code 1
+
+--- check:pglite-embedded (rc=1) ---
+$ bash scripts/check-pglite-embedded.sh
+cp: /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/snapshot-schema-inputs.ts: Operation not permitted
+cp: /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts: Operation not permitted
+error: script "check:pglite-embedded" exited with code 1
+
+--- check:skills-embedded (rc=1) ---
+$ bash scripts/check-skills-embedded.sh
+cp: /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/snapshot-schema-inputs.ts: Operation not permitted
+cp: /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts: Operation not permitted
+error: script "check:skills-embedded" exited with code 1
+
+--- check:orphan-modules (rc=1) ---
+$ node scripts/check-orphan-modules.mjs
+node:fs:1746
+  const stats = binding.stat(
+                        ^
+
+Error: EPERM: operation not permitted, stat 'src/core/facts/derivation-inputs.ts'
+    at statSync (node:fs:1746:25)
+    at walkDir (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-orphan-modules.mjs:139:16)
+    at walkDir (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-orphan-modules.mjs:142:7)
+    at walkDir (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-orphan-modules.mjs:142:7)
+    at main (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-orphan-modules.mjs:176:20)
+    at file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-orphan-modules.mjs:331:1
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {
+  errno: -1,
+  code: 'EPERM',
+  syscall: 'stat',
+  path: 'src/core/facts/derivation-inputs.ts'
+}
+
+Node.js v22.23.4
+error: script "check:orphan-modules" exited with code 1
+
+--- check:agent-contract (rc=1) ---
+$ bun scripts/check-agent-contract.ts
+292 | function tsFiles(dir: string): string[] {
+293 |   if (!existsSync(dir)) return [];
+294 |   const out: string[] = [];
+295 |   for (const e of readdirSync(dir).sort()) {
+296 |     const full = join(dir, e);
+297 |     if (statSync(full).isDirectory()) out.push(...tsFiles(full));
+              ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-agent-contract.ts:297:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-agent-contract.ts:297:51)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-agent-contract.ts:297:51)
+      at scan (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-agent-contract.ts:384:22)
+      at main (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-agent-contract.ts:517:16)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-agent-contract.ts:559:36
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:agent-contract" exited with code 1
+
+--- check:test-placeholders (rc=1) ---
+$ node scripts/check-test-placeholders.mjs
+node:fs:1746
+  const stats = binding.stat(
+                        ^
+
+Error: EPERM: operation not permitted, stat 'test/snapshot-inputs-closure.test.ts'
+    at statSync (node:fs:1746:25)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-test-placeholders.mjs:80:9)
+    at scanTree (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-test-placeholders.mjs:167:17)
+    at main (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-test-placeholders.mjs:215:16)
+    at file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-test-placeholders.mjs:229:81
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {
+  errno: -1,
+  code: 'EPERM',
+  syscall: 'stat',
+  path: 'test/snapshot-inputs-closure.test.ts'
+}
+
+Node.js v22.23.4
+error: script "check:test-placeholders" exited with code 1
+
+--- check:skill-brain-first (rc=1) ---
+$ bash scripts/check-skill-brain-first.sh
+ERROR: skill_brain_first guard could not parse doctor --json output.
+       Status: parse_error
+{
+  "error": "internal_error",
+  "code": "internal_error",
+  "message": "EPERM reading \"/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts\"",
+  "suggestion": "Server-side failure in doctor, not a caller mistake. Run `gbrain doctor --json --brain host` on the brain host; if it repeats, report it to the user.",
+  "docs": "https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#internal_error",
+  "fix": {
+    "argv": [
+      "gbrain",
+      "doctor",
+      "--json",
+      "--brain",
+      "host"
+    ],
+    "command": "gbrain doctor --json --brain host",
+    "consent": [],
+    "actor": "agent",
+    "next": "run",
+    "why": "Doctor checks the brain host for the failing dependency.",
+    "requires_exclusive": false
+error: script "check:skill-brain-first" exited with code 1
+
+--- check:test-isolation (rc=1) ---
+         64:  process.env.HOME = isolatedHome;
+         73:    if (originalHome === undefined) delete process.env.HOME;
+         74:    else process.env.HOME = originalHome;
+ERROR: test/strip-dreaming-blocks.test.ts
+       rule R1: process.env mutation; use withEnv() or rename to *.serial.test.ts
+         101:  process.env.HOME = isolatedHome;
+         112:    if (originalHome === undefined) delete process.env.HOME;
+         113:    else process.env.HOME = originalHome;
+
+check-test-isolation: FAIL (2 violation(s))
+
+Fix:
+  - For env mutations, use withEnv() from test/helpers/with-env.ts
+  - For mock.module(), rename to *.serial.test.ts (quarantine)
+  - For PGLiteEngine, follow the canonical pattern in
+    test/helpers/reset-pglite.ts JSDoc and CLAUDE.md.
+  - For configureGateway(), call resetGateway() in afterAll; it
+    puts back the preload's baseline gateway for the next file.
+  - For currentExitCode(), reset the verdict in beforeEach (or right
+    before the run it checks) with _resetCliExitVerdictForTests().
+  - For __unconfigureGatewayForTests(), call resetGateway() in
+    afterEach or afterAll; it puts back the preload's baseline gateway.
+  - For a scratch directory, use mkdtempSync(join(tmpdir(), '...')).
+  - For a process-global hook (R9), call its named undo from afterEach
+    or afterAll.
+
+Or, if this is a baseline file from before the lint shipped,
+add it to scripts/check-test-isolation.allowlist (with a TODO
+comment naming the sweep PR that will remove it).
+error: script "check:test-isolation" exited with code 1
+
+--- check:test-env-opt-ins (rc=1) ---
+$ bun scripts/check-test-env-opt-ins.ts
+49 | function tsFiles(dir: string): string[] {
+50 |   if (!existsSync(dir)) return [];
+51 |   const out: string[] = [];
+52 |   for (const entry of readdirSync(dir).sort()) {
+53 |     const full = join(dir, entry);
+54 |     if (statSync(full).isDirectory()) {
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-test-env-opt-ins.ts:54:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-test-env-opt-ins.ts:55:46)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-test-env-opt-ins.ts:55:46)
+      at productNames (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-test-env-opt-ins.ts:228:22)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-test-env-opt-ins.ts:234:17
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:test-env-opt-ins" exited with code 1
+
+--- check:postgres-lanes (rc=1) ---
+$ bun scripts/check-postgres-lane-coverage.ts
+47 | function files(dir: string, keep: (name: string) => boolean): string[] {
+48 |   if (!existsSync(dir)) return [];
+49 |   const out: string[] = [];
+50 |   for (const entry of readdirSync(dir).sort()) {
+51 |     const full = join(dir, entry);
+52 |     if (statSync(full).isDirectory()) out.push(...files(full, keep));
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/test/snapshot-inputs-closure.test.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/test/snapshot-inputs-closure.test.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at files (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-postgres-lane-coverage.ts:52:9)
+      at armedFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-postgres-lane-coverage.ts:174:21)
+      at main (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-postgres-lane-coverage.ts:185:17)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-postgres-lane-coverage.ts:228:36
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:postgres-lanes" exited with code 1
+
+--- check:weight-coverage (rc=1) ---
+$ bun scripts/check-weight-coverage.ts
+35 |   if (!existsSync(abs)) return [];
+36 |   const out: string[] = [];
+37 |   for (const entry of readdirSync(abs).sort()) {
+38 |     if (entry === 'node_modules') continue;
+39 |     const rel = `${dir}/${entry}`;
+40 |     if (statSync(join(ROOT, rel)).isDirectory()) out.push(...walk(rel));
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/test/snapshot-inputs-closure.test.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/test/snapshot-inputs-closure.test.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at walk (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-weight-coverage.ts:40:9)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-weight-coverage.ts:48:19
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:weight-coverage" exited with code 1
+
+--- check:jsonb (rc=1) ---
+$ bash scripts/check-jsonb-pattern.sh
+OK: no JSON.stringify(x)::jsonb interpolation pattern in src/
+OK: max_stalled defaults are 5 in all schema sources
+node:fs:1746
+  const stats = binding.stat(
+                        ^
+
+Error: EPERM: operation not permitted, stat 'src/core/facts/derivation-inputs.ts'
+    at statSync (node:fs:1746:25)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-jsonb-params.mjs:231:16)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-jsonb-params.mjs:232:27)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-jsonb-params.mjs:232:27)
+    at file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-jsonb-params.mjs:237:27
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {
+  errno: -1,
+  code: 'EPERM',
+  syscall: 'stat',
+  path: 'src/core/facts/derivation-inputs.ts'
+}
+
+Node.js v22.23.4
+error: script "check:jsonb" exited with code 1
+
+--- check:jsonb-params (rc=1) ---
+$ node scripts/check-jsonb-params.mjs
+node:fs:1746
+  const stats = binding.stat(
+                        ^
+
+Error: EPERM: operation not permitted, stat 'src/core/facts/derivation-inputs.ts'
+    at statSync (node:fs:1746:25)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-jsonb-params.mjs:231:16)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-jsonb-params.mjs:232:27)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-jsonb-params.mjs:232:27)
+    at file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-jsonb-params.mjs:237:27
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {
+  errno: -1,
+  code: 'EPERM',
+  syscall: 'stat',
+  path: 'src/core/facts/derivation-inputs.ts'
+}
+
+Node.js v22.23.4
+error: script "check:jsonb-params" exited with code 1
+
+--- check:tool-catalog (rc=1) ---
+$ bash scripts/check-tool-catalog-fresh.sh
+error: EPERM reading "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts"
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:tool-catalog" exited with code 1
+
+--- check:getpage-scope (rc=1) ---
+$ node scripts/check-getpage-scoped-write.mjs
+node:fs:1746
+  const stats = binding.stat(
+                        ^
+
+Error: EPERM: operation not permitted, stat 'src/core/facts/derivation-inputs.ts'
+    at statSync (node:fs:1746:25)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-getpage-scoped-write.mjs:152:16)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-getpage-scoped-write.mjs:153:27)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-getpage-scoped-write.mjs:153:27)
+    at file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-getpage-scoped-write.mjs:158:27
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {
+  errno: -1,
+  code: 'EPERM',
+  syscall: 'stat',
+  path: 'src/core/facts/derivation-inputs.ts'
+}
+
+Node.js v22.23.4
+error: script "check:getpage-scope" exited with code 1
+
+--- check:relative-dotdot (rc=1) ---
+$ node scripts/check-relative-dotdot.mjs
+node:fs:1746
+  const stats = binding.stat(
+                        ^
+
+Error: EPERM: operation not permitted, stat 'src/core/facts/derivation-inputs.ts'
+    at statSync (node:fs:1746:25)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-relative-dotdot.mjs:41:16)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-relative-dotdot.mjs:42:27)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-relative-dotdot.mjs:42:27)
+    at file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-relative-dotdot.mjs:55:20
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {
+  errno: -1,
+  code: 'EPERM',
+  syscall: 'stat',
+  path: 'src/core/facts/derivation-inputs.ts'
+}
+
+Node.js v22.23.4
+error: script "check:relative-dotdot" exited with code 1
+
+--- check:origin-assignment (rc=1) ---
+$ node scripts/check-origin-assignment.mjs
+node:fs:1746
+  const stats = binding.stat(
+                        ^
+
+Error: EPERM: operation not permitted, stat 'src/core/facts/derivation-inputs.ts'
+    at statSync (node:fs:1746:25)
+    at files (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-origin-assignment.mjs:34:14)
+    at file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-origin-assignment.mjs:36:52
+    at Array.flatMap (<anonymous>)
+    at files (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-origin-assignment.mjs:36:35)
+    at file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-origin-assignment.mjs:36:52
+    at Array.flatMap (<anonymous>)
+    at files (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-origin-assignment.mjs:36:35)
+    at file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-origin-assignment.mjs:36:52
+    at Array.flatMap (<anonymous>) {
+  errno: -1,
+  code: 'EPERM',
+  syscall: 'stat',
+  path: 'src/core/facts/derivation-inputs.ts'
+}
+
+Node.js v22.23.4
+error: script "check:origin-assignment" exited with code 1
+
+--- check:batch-audit-site (rc=2) ---
+$ bash scripts/check-batch-audit-site.sh
+grep: src/core/snapshot-schema-inputs.ts: Operation not permitted
+grep: src/core/facts/derivation-inputs.ts: Operation not permitted
+
+--- check:plugin-tree (rc=1) ---
+$ bash scripts/check-plugin-tree.sh
+error: EPERM reading "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts"
+
+Bun v1.4.4 (macOS arm64)
+check-plugin-tree: FAILED — generator reported a curation/gap violation (see above)
+error: script "check:plugin-tree" exited with code 1
+
+--- check:skill-refs (rc=1) ---
+$ bun scripts/check-skill-refs.mjs
+FAIL [cli-refs] could not load the CLI surface (bun src/cli.ts --tools-json), so no gbrain command in a skill was checked. Fix: make `bun src/cli.ts --tools-json` run (bun install; the Bun version in package.json engines), or pass --no-cli-refs to skip this lane deliberately
+check-skill-refs: 1 failure(s), 0 warning(s)
+error: script "check:skill-refs" exited with code 1
+
+--- check:core-guard-coverage (rc=1) ---
+$ node scripts/check-core-guard-coverage.mjs
+node:fs:1746
+  const stats = binding.stat(
+                        ^
+
+Error: EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    at statSync (node:fs:1746:25)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-core-guard-coverage.mjs:78:9)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-core-guard-coverage.mjs:78:39)
+    at walk (file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-core-guard-coverage.mjs:78:39)
+    at file:///Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-core-guard-coverage.mjs:85:20
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {
+  errno: -1,
+  code: 'EPERM',
+  syscall: 'stat',
+  path: '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+}
+
+Node.js v22.23.4
+error: script "check:core-guard-coverage" exited with code 1
+
+--- check:function-size (rc=1) ---
+$ bun scripts/check-function-size.ts
+199 |   const out: string[] = [];
+200 |   const walk = (dir: string): void => {
+201 |     if (!existsSync(dir)) return;
+202 |     for (const entry of readdirSync(dir).sort()) {
+203 |       const full = join(dir, entry);
+204 |       if (statSync(full).isDirectory()) walk(full);
+                ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at walk (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-function-size.ts:204:11)
+      at walk (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-function-size.ts:204:41)
+      at walk (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-function-size.ts:204:41)
+      at srcFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-function-size.ts:208:3)
+      at main (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-function-size.ts:290:20)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-function-size.ts:398:36
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:function-size" exited with code 1
+
+--- check:item-allowlist-catches (rc=1) ---
+$ bun scripts/check-item-allowlist-catches.ts
+220 |   const out: string[] = [];
+221 |   const walk = (dir: string): void => {
+222 |     if (!existsSync(dir)) return;
+223 |     for (const entry of readdirSync(dir).sort()) {
+224 |       const full = join(dir, entry);
+225 |       if (statSync(full).isDirectory()) walk(full);
+                ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at walk (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-item-allowlist-catches.ts:225:11)
+      at walk (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-item-allowlist-catches.ts:225:41)
+      at walk (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-item-allowlist-catches.ts:225:41)
+      at srcFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-item-allowlist-catches.ts:229:3)
+      at main (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-item-allowlist-catches.ts:237:17)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-item-allowlist-catches.ts:270:36
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:item-allowlist-catches" exited with code 1
+
+--- check:ai-sdk-importers (rc=1) ---
+$ bun scripts/check-ai-sdk-importers.ts
+23 | function tsFiles(dir: string): string[] {
+24 |   if (!existsSync(dir)) return [];
+25 |   const out: string[] = [];
+26 |   for (const entry of readdirSync(dir).sort()) {
+27 |     const full = join(dir, entry);
+28 |     if (statSync(full).isDirectory()) { if (entry !== 'node_modules') out.push(...tsFiles(full)); }
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-ai-sdk-importers.ts:28:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-ai-sdk-importers.ts:28:83)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-ai-sdk-importers.ts:28:83)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-ai-sdk-importers.ts:64:23
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:ai-sdk-importers" exited with code 1
+
+--- check:durable-flush (rc=1) ---
+$ bun scripts/check-durable-flush.ts
+32 | function tsFiles(dir: string): string[] {
+33 |   if (!existsSync(dir)) return [];
+34 |   const out: string[] = [];
+35 |   for (const entry of readdirSync(dir).sort()) {
+36 |     const full = join(dir, entry);
+37 |     if (statSync(full).isDirectory()) out.push(...tsFiles(full));
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-durable-flush.ts:37:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-durable-flush.ts:37:51)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-durable-flush.ts:37:51)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-durable-flush.ts:100:19
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:durable-flush" exited with code 1
+
+--- check:schema-error-predicates (rc=1) ---
+$ bun scripts/check-schema-error-predicates.ts
+46 | function tsFiles(dir: string): string[] {
+47 |   if (!existsSync(dir)) return [];
+48 |   const out: string[] = [];
+49 |   for (const entry of readdirSync(dir).sort()) {
+50 |     const full = join(dir, entry);
+51 |     if (statSync(full).isDirectory()) out.push(...tsFiles(full));
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-schema-error-predicates.ts:51:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-schema-error-predicates.ts:51:51)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-schema-error-predicates.ts:51:51)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-schema-error-predicates.ts:65:19
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:schema-error-predicates" exited with code 1
+
+--- check:windows-hide (rc=1) ---
+$ bun scripts/check-windows-hide.ts
+54 | function tsFiles(dir: string): string[] {
+55 |   if (!existsSync(dir)) return [];
+56 |   const out: string[] = [];
+57 |   for (const entry of readdirSync(dir).sort()) {
+58 |     const full = join(dir, entry);
+59 |     if (statSync(full).isDirectory()) out.push(...tsFiles(full));
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-windows-hide.ts:59:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-windows-hide.ts:59:51)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-windows-hide.ts:59:51)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-windows-hide.ts:85:19
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:windows-hide" exited with code 1
+
+--- check:engine-raw-sql-ratchet (rc=1) ---
+$ bun scripts/check-engine-raw-sql-ratchet.ts
+36 | export function tsFiles(dir: string): string[] {
+37 |   if (!existsSync(dir)) return [];
+38 |   const out: string[] = [];
+39 |   for (const entry of readdirSync(dir).sort()) {
+40 |     const full = join(dir, entry);
+41 |     if (statSync(full).isDirectory()) out.push(...tsFiles(full));
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/lib/count-ratchet.ts:41:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/lib/count-ratchet.ts:41:51)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/lib/count-ratchet.ts:41:51)
+      at scanTree (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-engine-raw-sql-ratchet.ts:120:21)
+      at runCountRatchet (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/lib/count-ratchet.ts:81:24)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-engine-raw-sql-ratchet.ts:130:3
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:engine-raw-sql-ratchet" exited with code 1
+
+--- check:engine-kind-branches (rc=1) ---
+$ bun scripts/check-engine-kind-branches.ts
+36 | export function tsFiles(dir: string): string[] {
+37 |   if (!existsSync(dir)) return [];
+38 |   const out: string[] = [];
+39 |   for (const entry of readdirSync(dir).sort()) {
+40 |     const full = join(dir, entry);
+41 |     if (statSync(full).isDirectory()) out.push(...tsFiles(full));
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/lib/count-ratchet.ts:41:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/lib/count-ratchet.ts:41:51)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/lib/count-ratchet.ts:41:51)
+      at scanTree (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-engine-kind-branches.ts:155:21)
+      at runCountRatchet (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/lib/count-ratchet.ts:81:24)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-engine-kind-branches.ts:165:3
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:engine-kind-branches" exited with code 1
+
+--- check:core-world-reads (rc=1) ---
+$ bun scripts/check-core-world-reads.ts
+48 | function tsFiles(dir: string): string[] {
+49 |   if (!existsSync(dir)) return [];
+50 |   const out: string[] = [];
+51 |   for (const entry of readdirSync(dir).sort()) {
+52 |     const full = join(dir, entry);
+53 |     if (statSync(full).isDirectory()) out.push(...tsFiles(full));
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-core-world-reads.ts:53:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-core-world-reads.ts:53:51)
+      at scanTree (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-core-world-reads.ts:121:21)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-core-world-reads.ts:158:18
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:core-world-reads" exited with code 1
+
+--- check:derived-census (rc=1) ---
+$ bun scripts/check-derived-census.ts
+35 |     : entry.name.endsWith('.ts') && !entry.name.endsWith('.generated.ts') ? [join(directory, entry.name)] : []);
+36 | }
+37 | 
+38 | const counts = new Map<string, number>();
+39 | for (const file of files(join(root, 'src'))) {
+40 |   const body = readFileSync(file, 'utf8');
+                    ^
+EPERM: operation not permitted, open '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/snapshot-schema-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/snapshot-schema-inputs.ts",
+ syscall: "open",
+   errno: -1,
+    code: "EPERM"
+
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-derived-census.ts:40:16
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:derived-census" exited with code 1
+
+--- check:page-body-readers (rc=1) ---
+$ bun scripts/check-page-body-readers.ts
+148 | function tsFiles(dir: string): string[] {
+149 |   if (!existsSync(dir)) return [];
+150 |   const out: string[] = [];
+151 |   for (const entry of readdirSync(dir).sort()) {
+152 |     const full = join(dir, entry);
+153 |     if (statSync(full).isDirectory()) out.push(...tsFiles(full));
+              ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-page-body-readers.ts:153:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-page-body-readers.ts:153:51)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-page-body-readers.ts:153:51)
+      at scanTree (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-page-body-readers.ts:160:10)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-page-body-readers.ts:191:24
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:page-body-readers" exited with code 1
+
+--- check:chunk-visibility (rc=1) ---
+$ bun scripts/check-chunk-visibility.ts
+58 | function tsFiles(dir: string): string[] {
+59 |   if (!existsSync(dir)) return [];
+60 |   const out: string[] = [];
+61 |   for (const entry of readdirSync(dir).sort()) {
+62 |     const full = join(dir, entry);
+63 |     if (statSync(full).isDirectory()) out.push(...tsFiles(full));
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-chunk-visibility.ts:63:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-chunk-visibility.ts:63:51)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-chunk-visibility.ts:63:51)
+      at scanTree (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-chunk-visibility.ts:171:10)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-chunk-visibility.ts:199:22
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:chunk-visibility" exited with code 1
+
+--- check:remote-privacy-reads (rc=1) ---
+$ bun scripts/check-remote-privacy-reads.ts
+38 | function tsFiles(dir: string): string[] {
+39 |   if (!existsSync(dir)) return [];
+40 |   const out: string[] = [];
+41 |   for (const entry of readdirSync(dir).sort()) {
+42 |     const full = join(dir, entry);
+43 |     if (statSync(full).isDirectory()) out.push(...tsFiles(full));
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-remote-privacy-reads.ts:43:9)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-remote-privacy-reads.ts:43:51)
+      at tsFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-remote-privacy-reads.ts:43:51)
+      at scan (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-remote-privacy-reads.ts:78:10)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-remote-privacy-reads.ts:85:22
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:remote-privacy-reads" exited with code 1
+
+--- check:engine-sql-brands (rc=1) ---
+$ bun scripts/check-engine-sql-brands.ts
+77 |   if (!existsSync(dir)) return [];
+78 |   const out: string[] = [];
+79 |   for (const entry of readdirSync(dir).sort()) {
+80 |     if (entry === 'node_modules' || entry.startsWith('.')) continue;
+81 |     const full = join(dir, entry);
+82 |     if (statSync(full).isDirectory()) out.push(...files(full, filter));
+             ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at files (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-engine-sql-brands.ts:82:9)
+      at files (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-engine-sql-brands.ts:82:51)
+      at files (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-engine-sql-brands.ts:82:51)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-engine-sql-brands.ts:92:46
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:engine-sql-brands" exited with code 1
+
+--- check:public-surface (rc=1) ---
+$ bun scripts/check-public-surface.ts
+165 |     records.set(id, record);
+166 |   }
+167 |   const matured = (r: Deprecation | undefined) => !!r && DATE.test(r.remove_after) && r.remove_after <= today;
+168 | 
+169 |   const newNotices = listDir(FRAGMENT_DIR).filter(f => !onBase(`${FRAGMENT_DIR}/${f}`))
+170 |     .map(f => ({ path: `${FRAGMENT_DIR}/${f}`, ...parseNoticeFragment(readFileSync(join(root, FRAGMENT_DIR, f), 'utf8')) }));
+                                                                            ^
+EPERM: operation not permitted, open '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/behavior-changes.d/derived_origin_carry_private_gst2689.md'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/behavior-changes.d/derived_origin_carry_private_gst2689.md",
+ syscall: "open",
+   errno: -1,
+    code: "EPERM"
+
+      at <anonymous> (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-public-surface.ts:170:71)
+      at map (1:11)
+      at main (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-public-surface.ts:170:6)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/check-public-surface.ts:255:36
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:public-surface" exited with code 1
+
+--- check:structural-manifest (rc=1) ---
+$ bash scripts/check-structural-manifest.sh
+188 | 
+189 | function listTestFiles(dir: string): string[] {
+190 |   const out: string[] = [];
+191 |   for (const entry of readdirSync(dir).sort()) {
+192 |     const full = join(dir, entry);
+193 |     if (statSync(full).isDirectory()) {
+              ^
+EPERM: operation not permitted, stat '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/test/snapshot-inputs-closure.test.ts'
+    path: "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/test/snapshot-inputs-closure.test.ts",
+ syscall: "stat",
+   errno: -1,
+    code: "EPERM"
+
+      at listTestFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/classify-tests.ts:193:9)
+      at generate (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/classify-tests.ts:207:19)
+      at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/classify-tests.ts:239:15
+
+Bun v1.4.4 (macOS arm64)
+error: script "check:structural-manifest" exited with code 1
+
+--- check:regen-all (rc=1) ---
+  |  1 fail
+  |  1 error
+  | Ran 1 test across 1 file. [390.00ms]
+STALE MCP tool catalog (check: bash scripts/check-tool-catalog-fresh.sh)
+  | error: EPERM reading "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts"
+  | 
+  | Bun v1.4.4 (macOS arm64)
+STALE plugin tree + persona variants (check: bash scripts/check-plugin-tree.sh)
+  | error: EPERM reading "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts"
+  | 
+  | Bun v1.4.4 (macOS arm64)
+  | check-plugin-tree: FAILED — generator reported a curation/gap violation (see above)
+STALE structural suites manifest (check: bun scripts/classify-tests.ts --check)
+  |    errno: -1,
+  |     code: "EPERM"
+  | 
+  |       at listTestFiles (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/classify-tests.ts:193:9)
+  |       at generate (/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/classify-tests.ts:207:19)
+  |       at /Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/scripts/classify-tests.ts:239:15
+  | 
+  | Bun v1.4.4 (macOS arm64)
+STALE QM memory-provider contract (check: bun scripts/build-qm-memory-contract.ts --check)
+  | error: EPERM reading "/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-pr1-merge/src/core/facts/derivation-inputs.ts"
+  | 
+  | Bun v1.4.4 (macOS arm64)
+regen:all --check: 6 generated artifact(s) stale: behavior-change table (behavior-changes.d), operation manifest, MCP tool catalog, plugin tree + persona variants, structural suites manifest, QM memory-provider contract
+Why: a committed artifact no longer matches its generator, so CI fails the freshness gate.
+Fix: bun run regen:all   (then commit the changed files it lists)
+Docs: docs/RELEASING.md#generated-artifacts
+error: script "check:regen-all" exited with code 1
+
+--- check:guard-self-test (rc=1) ---
+ok    check-migration-projection.ts (bad→fail x10, good→pass)
+ok    check-remote-privacy-reads.ts (bad→fail x2, good→pass)
+ok    check-engine-sql-brands.ts (bad→fail x6, good→pass)
+ok    check-sync-run-state.ts (bad→fail x4, good→pass)
+ok    check-layering.ts (bad→fail x4, good→pass)
+ok    check-ai-sdk-importers.ts (bad→fail x1, good→pass)
+ok    check-durable-flush.ts (bad→fail x2, good→pass)
+ok    check-schema-error-predicates.ts (bad→fail x2, good→pass)
+ok    check-windows-hide.ts (bad→fail x5, good→pass)
+ok    check-retired-phrases.sh (bad→fail x6, good→pass)
+ok    check-shared-tree-git.sh (bad→fail x6, good→pass)
+ok    check-origin-assignment.mjs (bad→fail x1, good→pass)
+ok    check-getpage-scoped-write.mjs (bad→fail x1, good→pass)
+ok    check-relative-dotdot.mjs (bad→fail x2, good→pass)
+ok    check-core-guard-coverage.mjs (bad→fail x2, good→pass)
+ok    check-orphan-modules.mjs (bad→fail x1, good→pass)
+ok    check-test-placeholders.mjs (bad→fail x1, good→pass)
+ok    check-agent-contract.ts (bad→fail x18, good→pass)
+ok    check-test-env-opt-ins.ts (bad→fail x4, good→pass)
+ok    check-postgres-lane-coverage.ts (bad→fail x1, good→pass)
+ok    check-weight-coverage.ts (bad→fail x2, good→pass)
+ok    check-recipe-pricing.ts (bad→fail x3, good→pass)
+ok    check-write-gate-regex.ts (bad→fail x4, good→pass)
+ok    check-chunk-visibility.ts (bad→fail x2, good→pass)
+ok    check-file-url-pathname.sh (bad→fail x2, good→pass)
+ok    check-derived-census.ts (bad→fail x3, good→pass)
+ok    check-dynamic-ci.ts (bad→fail x4, good→pass)
+guard self-test: 58 guard(s) self-tested, 6s (budget 30s)
+ERROR: 1 guard self-test failure(s).
+error: script "check:guard-self-test" exited with code 1
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Generated artifact, golden or manifest drift? Run: bun run regen:all (offline, keyless; prints what changed).
+[verify-parallel] elapsed=40s | pass=63 fail=41 skip=0
+[verify-parallel] per-check logs kept in /var/folders/m7/fvlvkh6s4wxbybg4zbm8klw80000gn/T//gbrain-verify-WmlHKP (outcomes.tsv lists every check)
+error: script "verify" exited with code 1
