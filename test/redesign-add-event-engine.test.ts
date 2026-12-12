@@ -416,14 +416,30 @@ describe('addEventEntry runtime acceptance checks', () => {
     });
   });
 
-  test('acceptance 7: Postgres and on-disk PGLite refuse before writes; legacy timeline insert remains unchanged', async () => {
+  test('acceptance 7: unsupported engines stay closed; on-disk PGLite refuses direct calls; legacy timeline insert remains unchanged', async () => {
+    const { addEventLive } = await import('../src/core/timeline-event-entry.ts');
     const { PostgresEngine } = await import('../src/core/postgres-engine.ts');
     const postgres = new PostgresEngine();
     let transactions = 0;
+    let queries = 0;
     (postgres as any).transaction = async () => { transactions += 1; throw new Error('transaction must not start'); };
+    (postgres as any).executeRaw = async () => { queries += 1; throw new Error('query must not run'); };
     const postgresResult = await postgres.addEventEntry(params('people/not-read', 123), context());
     expectHold(postgresResult, 'write_tool_not_enabled');
     expect(transactions).toBe(0);
+
+    const postgresContext = context();
+    const postgresLiveResult = await addEventLive(
+      postgres, params('people/not-read', 123), postgresContext.attribution, postgresContext.trust);
+    expectHold(postgresLiveResult, 'write_tool_not_enabled');
+    expect(transactions).toBe(0);
+    expect(queries).toBe(0);
+
+    const { RustEngine } = await import('../src/core/rust-engine.ts');
+    const rust = new RustEngine({ addon: {}, databasePath: 'unused' });
+    const rustContext = context();
+    await expect(addEventLive(rust, params('people/not-read', 123), rustContext.attribution, rustContext.trust))
+      .rejects.toMatchObject({ code: 'engine_capability_missing' });
 
     const sourcePageId = await makePage(disk, 'notes/disk-source');
     await makePage(disk, 'people/disk-target');

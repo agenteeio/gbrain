@@ -2190,7 +2190,7 @@ export class PGLiteEngine implements BrainEngine {
   }
 
   // Timeline
-  async addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult> { return runAddEventEntry(this, tx => (tx as PGLiteEngine).engineSql, params, ctx, !this._savedConfig?.database_path); }
+  async addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult> { return runAddEventEntry(this, tx => (tx as PGLiteEngine).engineSql, params, ctx, !this._savedConfig?.database_path || (ctx.live === true && !ctx.managed)); }
 
   async addTimelineEntry(
     slug: string,
