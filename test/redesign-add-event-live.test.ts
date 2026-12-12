@@ -4,24 +4,27 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PGLiteEngine } from '../src/core/pglite-engine.ts';
 import type { AddEventEntryContext, AddEventEntryParams, BrainEngine } from '../src/core/engine.ts';
 import type { WriteAttribution } from '../src/core/persistence/attribution.ts';
 import type { WriteTrust } from '../src/core/trust/tier.ts';
 import { addEventEntry, addEventLive } from '../src/core/timeline-event-entry.ts';
 
 let engine: BrainEngine | undefined;
+let memoryEngine: PGLiteEngine | undefined;
 let scratch = '';
 
 beforeAll(async () => {
-  const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
   scratch = mkdtempSync(join(tmpdir(), 'gbrain-add-event-live-'));
   engine = new PGLiteEngine();
   await engine.connect({ database_path: join(scratch, 'brain.pglite') });
   await engine.initSchema();
+  memoryEngine = new PGLiteEngine();
+  await memoryEngine.connect({});
 }, 120_000);
 
 afterAll(async () => {
-  try { await engine?.disconnect(); }
+  try { await Promise.all([memoryEngine?.disconnect(), engine?.disconnect()]); }
   finally { if (scratch) rmSync(scratch, { recursive: true, force: true }); }
 });
 
@@ -125,24 +128,18 @@ describe('addEventLive on local on-disk PGLite', () => {
   });
 
   test('managed live contexts are held before a transaction on in-memory and on-disk PGLite', async () => {
-    const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
-    const memory = new PGLiteEngine();
-    await memory.connect({});
+    if (!memoryEngine) throw new Error('in-memory PGLite fixture did not initialize');
     const disk = requireEngine();
     const input = params('people/unused', 1, 'Managed live event');
 
-    try {
-      for (const candidate of [memory, disk]) {
-        const transaction = spyOn(candidate, 'transaction');
-        try {
-          expectHold(await candidate.addEventEntry(input, context(true, true)));
-          expect(transaction).not.toHaveBeenCalled();
-        } finally {
-          transaction.mockRestore();
-        }
+    for (const candidate of [memoryEngine, disk]) {
+      const transaction = spyOn(candidate, 'transaction');
+      try {
+        expectHold(await candidate.addEventEntry(input, context(true, true)));
+        expect(transaction).not.toHaveBeenCalled();
+      } finally {
+        transaction.mockRestore();
       }
-    } finally {
-      await memory.disconnect();
     }
   });
 
