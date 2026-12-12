@@ -3851,6 +3851,7 @@
         "acquireCycleLock": "none",
         "activeEmbeddingColId": "none",
         "addCodeEdges": "none",
+        "addEventEntry": "none",
         "addLink": "none",
         "addLinksBatch": "none",
         "addPageTagsById": "none",

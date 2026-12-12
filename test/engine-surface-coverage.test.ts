@@ -79,7 +79,7 @@ const INTERFACE_METHODS: readonly string[] = [
   // Tags
   'addTag', 'removeTag', 'getTags',
   // Timeline + chronicle
-  'addTimelineEntry', 'addTimelineEntriesBatch', 'getTimeline', 'getTimelineForDate', 'getSince',
+  'addEventEntry', 'addTimelineEntry', 'addTimelineEntriesBatch', 'getTimeline', 'getTimelineForDate', 'getSince',
   'getOnThisDay', 'getLastSeen', 'upsertEventProjection',
   // Ontology
   'mergeOntologyFact', 'getOntology', 'discoverOntologyDimensions', 'findOntologyConflicts',

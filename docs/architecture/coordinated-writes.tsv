@@ -42,6 +42,7 @@ src/core/secret-store/restore.ts	applyRestore	1	projection	Puts a preview-approv
 src/core/shared-skills/publication.ts	validate	1	operational	Prunes retained shared-skill revisions inside a skill-bundle publication; retention bookkeeping, the bundle files are published separately.
 src/core/shared-skills/retention.ts	pruneSharedSkillRevisions	1	operational	Prunes retained shared-skill revisions past the retention limits; retention bookkeeping, not memory content.
 src/core/timeline-extract.ts	retractCoordinated	1	projection	Retracts timeline rows the page text no longer supports, against the text read in the same transaction; the indexer reproduces the result.
+src/core/timeline-event-entry.ts	addEventEntry	1	facts_lane	The coordinated path is exercised only by fixture brains; Postgres and on-disk PGLite return write_tool_not_enabled until a page-door caller is added in slice 2a1b.
 src/core/trust/backfill.ts	relowerClaimedRows	2	metadata	Lowers trust tiers a claim lifted and propagates the lowering; trust tier is metadata beside the row, never content of record.
 src/core/trust/backfill.ts	runTrustBackfill	1	metadata	Backfills trust tiers computed from page rules; trust tier is metadata beside the row, never content of record.
 src/core/trust/held-removals.ts	acceptHeldRemoval	1	projection	An accepted held removal re-derives the take from its fence row or the timeline row from the page body; the rows follow the text.

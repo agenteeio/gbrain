@@ -1,6 +1,8 @@
 import type { PageKey, PageSnapshot, PageSnapshotOptions, PageWriteOptions } from './page-state/types.ts';
 import type { EngineCapabilities } from './engine-capabilities.ts';
 import type { OwnerOnlyTriggerState } from './access/owner-only-marks.ts';
+import type { AddEventEntryContext, AddEventEntryParams, AddEventEntryResult } from './timeline-event-entry.ts';
+export type { AddEventEntryContext, AddEventEntryHold, AddEventEntryParams, AddEventEntryResult, AddEventEntryWrite } from './timeline-event-entry.ts';
 import type { GetVersionsOpts, PageVersionRows } from './page-state/version-types.ts';
 import type { PageSnapshotBatch } from './page-snapshot-batch.ts';
 import type { EntityKeyRow, EntityKeyRowsOpts } from './engine-sql/entity-keys.ts';
@@ -1983,6 +1985,8 @@ export interface BrainEngine {
   getTags(slug: string, opts?: { sourceId?: string; sourceIds?: string[]; excludePrivate?: boolean; liveOnly?: boolean }): Promise<string[]>;
 
   // Timeline
+  /** Fixture-only event timeline write; Postgres and on-disk PGLite return `write_tool_not_enabled`. */
+  addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult>;
   /**
    * Insert a timeline entry. By default verifies the page exists and throws if not.
    * Pass opts.skipExistenceCheck=true for batch operations where the slug is already

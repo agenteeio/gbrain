@@ -9,7 +9,7 @@
  * attempt. Every read was unscoped on master (EO4 inventory):
  * `LegacyUnscopedRead`.
  */
-import type { TimelineBatchInput } from '../engine.ts';
+import type { AddEventEntryParams, AddEventEntryResult, BrainEngine, TimelineBatchInput } from '../engine.ts';
 import type {
   PageReadScope,
   TimelineEntry, TimelineInput, TimelineOpts,
@@ -24,6 +24,12 @@ import type { SqlExecutor } from './executor.ts';
 import type { LegacyUnscopedRead } from './brands.ts';
 import { projectionEligibleSql } from '../eligibility/sql.ts';
 import { sqlFragment, trustedSql } from './fragment.ts';
+import { isCalendarDate } from '../link-validity.ts';
+import { NOBODY, normalizeReaders } from '../access/principals.ts';
+import { validQualifiedRuleId } from '../access/folder-rules.ts';
+import { ownerOnlyForm, ownerOnlyPageSql } from '../access/owner-only.ts';
+import { schemaVersionSeen } from '../migrate-pending.ts';
+import { folderRestricted, isPrivacyDerivationPrivate, isPrivacyPrivatePage, privacyPartSql } from '../search/private-visibility.ts';
 
 export async function addTimelineEntry(
   exec: SqlExecutor,
@@ -65,6 +71,254 @@ export async function addTimelineEntry(
     }
     return result?.inserted === true;
   }
+
+interface AddEventPage {
+  id: number;
+  slug: string;
+  source_id: string;
+  deleted_at: Date | string | null;
+  type: string | null;
+  frontmatter: unknown;
+  page_readers: string[] | null;
+  folder_rule_ids: string[] | null;
+}
+
+interface AddEventPageStatus extends AddEventPage {
+  privacy_private: boolean;
+  origin_restricted: boolean;
+  owner_only: boolean;
+  current_folder_rule_ids: string[] | null;
+  pending_folder: boolean;
+  access_state_unreadable: boolean;
+}
+
+interface TimelineDedupRow {
+  id: number;
+  source_page_id: number | null;
+  event_page_id: number | null;
+}
+
+const addEventPageColumns = sqlFragment`p.id, p.slug, p.source_id, p.deleted_at, p.type, p.frontmatter,
+  p.page_readers, p.folder_rule_ids`;
+
+async function addEventTargetPage(exec: SqlExecutor, slug: string, sourceId: string): Promise<AddEventPage | null> {
+  const [row] = (await exec.run(sqlFragment`
+    SELECT ${addEventPageColumns} FROM pages p
+    WHERE p.slug = ${slug} AND p.source_id = ${sourceId}
+    FOR SHARE`)).rows;
+  return row as unknown as AddEventPage | undefined ?? null;
+}
+
+async function addEventInputPage(exec: SqlExecutor, id: number): Promise<AddEventPage | null> {
+  const [row] = (await exec.run(sqlFragment`
+    SELECT ${addEventPageColumns} FROM pages p
+    WHERE p.id = ${id}
+    FOR SHARE`)).rows;
+  return row as unknown as AddEventPage | undefined ?? null;
+}
+
+async function addEventPageStatuses(exec: SqlExecutor, engine: BrainEngine, ids: number[]): Promise<Map<number, AddEventPageStatus>> {
+  if (!ids.length) return new Map();
+  const form = ownerOnlyForm(schemaVersionSeen(engine));
+  const rows = (await exec.run(sqlFragment`
+    SELECT p.id, p.slug, p.source_id, p.deleted_at, p.type, p.frontmatter, p.page_readers, p.folder_rule_ids,
+      COALESCE(NOT ${trustedSql(privacyPartSql('p'))}, true) AS privacy_private,
+      COALESCE(gbrain_access_origin_restricted(p.id, p.source_id, p.type, p.frontmatter), true) AS origin_restricted,
+      COALESCE(${trustedSql(ownerOnlyPageSql('p', form))}, true) AS owner_only,
+      gbrain_access_folder_rules(p.source_id, p.slug) AS current_folder_rule_ids,
+      COALESCE(gbrain_access_pending_covers(p.source_id, p.slug), true) AS pending_folder,
+      COALESCE(gbrain_access_state_unreadable(), true) AS access_state_unreadable
+    FROM pages p WHERE p.id = ANY(${ids}::int[])
+    FOR SHARE`)).rows as unknown as AddEventPageStatus[];
+  return new Map(rows.map(row => [Number(row.id), row]));
+}
+
+const hasReadableBy = (frontmatter: unknown): boolean =>
+  typeof frontmatter === 'object' && frontmatter !== null && !Array.isArray(frontmatter)
+  && Object.prototype.hasOwnProperty.call(frontmatter, 'readable_by');
+
+const stringArray = (value: string[] | null | undefined): string[] => value ? [...value] : [];
+const sameStrings = (left: readonly string[], right: readonly string[]): boolean => {
+  if (left.length !== right.length) return false;
+  const sortedLeft = [...left].sort();
+  const sortedRight = [...right].sort();
+  return sortedLeft.every((value, index) => value === sortedRight[index]);
+};
+const subset = (left: readonly string[], right: readonly string[]): boolean => left.every(value => right.includes(value));
+
+async function validateEventPagePrivacy(
+  engine: BrainEngine,
+  statuses: Map<number, AddEventPageStatus>,
+  target: AddEventPage,
+  inputs: Array<{ page: AddEventPage; field: 'source_page_id' | 'event_page_id' }>,
+): Promise<AddEventEntryResult | null> {
+  const all = [target, ...inputs.map(input => input.page)];
+  const unique = [...new Map(all.map(page => [page.id, page])).values()];
+  const restrictedFolder = new Set<number>();
+  try {
+    await Promise.all(unique.map(async page => {
+      if (await folderRestricted(engine, page.source_id, page.slug)) restrictedFolder.add(page.id);
+    }));
+  } catch {
+    return { code: 'private_source_refused', field: 'folder_rule_ids', reason: 'Folder-access state could not be verified.' };
+  }
+
+  for (const page of unique) {
+    const status = statuses.get(page.id);
+    if (!status || status.access_state_unreadable || status.pending_folder) {
+      return { code: 'private_source_refused', field: 'folder_rule_ids', reason: 'Folder-access state is pending, invalid, or unreadable.' };
+    }
+    const storedRules = stringArray(page.folder_rule_ids);
+    const currentRules = stringArray(status.current_folder_rule_ids);
+    if (!storedRules.every(validQualifiedRuleId) || !currentRules.every(validQualifiedRuleId)
+      || !sameStrings(storedRules, currentRules)
+      || (restrictedFolder.has(page.id) && currentRules.length === 0)) {
+      return { code: 'private_source_refused', field: 'folder_rule_ids', reason: 'Folder-rule state is invalid or does not match the live rules.' };
+    }
+
+    const normalized = normalizeReaders(page.frontmatter);
+    if (!sameNullableStrings(normalized, page.page_readers)
+      || normalized?.includes(NOBODY) || page.page_readers?.includes(NOBODY)) {
+      return { code: 'private_source_refused', field: 'page_readers', reason: 'Page readers could not be verified from frontmatter.' };
+    }
+  }
+
+  const targetReaders = target.page_readers;
+  const targetRules = stringArray(target.folder_rule_ids);
+  for (const { page, field } of inputs) {
+    const status = statuses.get(page.id)!;
+    if (status.privacy_private || status.origin_restricted || status.owner_only
+      || isPrivacyPrivatePage({ type: page.type, frontmatter: page.frontmatter })
+      || isPrivacyDerivationPrivate({ type: page.type, frontmatter: page.frontmatter })) {
+      return { code: 'private_source_refused', field, reason: 'Private, derived-private, origin-restricted, or owner-only input pages cannot be recorded.' };
+    }
+
+    const inputRules = stringArray(page.folder_rule_ids);
+    if (!subset(inputRules, targetRules)) {
+      return { code: 'private_source_refused', field: 'folder_rule_ids', reason: 'The target page is readable by a wider audience than an input folder rule.' };
+    }
+
+    if (hasReadableBy(page.frontmatter)) {
+      if (page.page_readers === null || targetReaders === null || targetReaders.includes(NOBODY)
+        || !subset(targetReaders, page.page_readers)) {
+        return { code: 'private_source_refused', field: 'page_readers', reason: 'The target page readers are wider than an input page readers list.' };
+      }
+    }
+  }
+  return null;
+}
+
+function sameNullableStrings(left: string[] | null, right: string[] | null): boolean {
+  if (left === null || right === null) return left === right;
+  return sameStrings(left, right);
+}
+
+async function timelineDedupRow(exec: SqlExecutor, pageId: number, date: string, summary: string, source: string): Promise<TimelineDedupRow | null> {
+  const [row] = (await exec.run(sqlFragment`
+    SELECT id, source_page_id, event_page_id FROM timeline_entries
+    WHERE page_id = ${pageId} AND date = ${date}::date AND md5(summary) = md5(${summary}) AND source = ${source}
+    ORDER BY id LIMIT 1`)).rows;
+  return row as unknown as TimelineDedupRow | undefined ?? null;
+}
+
+async function timelineEventDateRow(exec: SqlExecutor, eventPageId: number, date: string): Promise<TimelineDedupRow | null> {
+  const [row] = (await exec.run(sqlFragment`
+    SELECT id, source_page_id, event_page_id FROM timeline_entries
+    WHERE event_page_id = ${eventPageId} AND date = ${date}::date
+    ORDER BY id LIMIT 1`)).rows;
+  return row as unknown as TimelineDedupRow | undefined ?? null;
+}
+
+function eventDateTaken(): AddEventEntryResult {
+  return { code: 'event_date_taken', field: 'event_page_id', reason: 'That event already has a timeline row on this date.' };
+}
+
+function existingRowDiffers(field: 'source_page_id' | 'event_page_id'): AddEventEntryResult {
+  return { code: 'existing_row_differs', field, reason: 'The existing deduplication row stores different source or event page pointers.' };
+}
+
+function matchingPointers(row: TimelineDedupRow, sourcePageId: number, eventPageId: number | null): boolean {
+  return Number(row.source_page_id) === sourcePageId && (row.event_page_id == null ? null : Number(row.event_page_id)) === eventPageId;
+}
+
+/** Shared SQL implementation for the fixture-only add_event engine method. */
+export async function addEventEntrySql(
+  exec: SqlExecutor,
+  engine: BrainEngine,
+  params: AddEventEntryParams,
+): Promise<AddEventEntryResult> {
+  const sourceId = params.source_id ?? 'default';
+  const target = await addEventTargetPage(exec, params.page_slug, sourceId);
+  const sourcePageId = Number.isInteger(params.source_page_id) && params.source_page_id > 0 ? params.source_page_id : null;
+  const eventPageId = params.event_page_id == null ? null
+    : Number.isInteger(params.event_page_id) && params.event_page_id > 0 ? params.event_page_id : null;
+  const sourcePage = sourcePageId === null ? null : await addEventInputPage(exec, sourcePageId);
+  const eventPage = eventPageId === null ? null : await addEventInputPage(exec, eventPageId);
+
+  if (target && sourcePage && sourcePage.source_id !== target.source_id) {
+    return { code: 'cross_source_refused', field: 'source_page_id', reason: 'The source page belongs to a different source than the target page.' };
+  }
+  if (target && eventPage && eventPage.source_id !== target.source_id) {
+    return { code: 'cross_source_refused', field: 'event_page_id', reason: 'The event page belongs to a different source than the target page.' };
+  }
+  if (!sourcePage) return { code: 'source_missing', field: 'source_page_id', reason: 'The source page does not exist.' };
+  if (sourcePage.deleted_at != null) return { code: 'source_missing', field: 'source_page_id', reason: 'The source page is deleted.' };
+  if (!target || target.deleted_at != null) return { code: 'page_missing', field: 'page_slug', reason: 'The target page does not exist or is deleted in the requested source.' };
+  if (!isCalendarDate(params.date)) return { code: 'date_invalid', field: 'date', reason: 'date must be a valid ISO calendar date in YYYY-MM-DD form.' };
+  if (typeof params.summary !== 'string' || params.summary.trim().length === 0) {
+    return { code: 'date_invalid', field: 'summary', reason: 'summary must be non-empty.' };
+  }
+  if (params.event_page_id != null && !eventPage) {
+    return { code: 'event_page_missing', field: 'event_page_id', reason: 'The event page does not exist.' };
+  }
+  if (eventPage?.deleted_at != null) return { code: 'event_page_missing', field: 'event_page_id', reason: 'The event page is deleted.' };
+
+  let statuses: Map<number, AddEventPageStatus>;
+  try {
+    statuses = await addEventPageStatuses(exec, engine, [target.id, sourcePage.id, ...(eventPage ? [eventPage.id] : [])]);
+  } catch {
+    return { code: 'private_source_refused', field: 'folder_rule_ids', reason: 'Page privacy and access state could not be verified.' };
+  }
+  const privacyHold = await validateEventPagePrivacy(engine, statuses, target, [
+    { page: sourcePage, field: 'source_page_id' },
+    ...(eventPage ? [{ page: eventPage, field: 'event_page_id' as const }] : []),
+  ]);
+  if (privacyHold) return privacyHold;
+
+  const summary = sanitizeForJsonb(params.summary);
+  const detail = sanitizeForJsonb(params.detail ?? '');
+  const source = sourcePage.slug;
+  const eventExisting = eventPageId === null ? null : await timelineEventDateRow(exec, eventPageId, params.date);
+  const dedupExisting = await timelineDedupRow(exec, target.id, params.date, summary, source);
+  if (eventExisting && eventExisting.id !== dedupExisting?.id) return eventDateTaken();
+  if (dedupExisting && !matchingPointers(dedupExisting, sourcePage.id, eventPageId)) {
+    return existingRowDiffers(dedupExisting.source_page_id !== sourcePage.id ? 'source_page_id' : 'event_page_id');
+  }
+  if (dedupExisting) {
+    return { inserted: false, id: Number(dedupExisting.id), source_page_id: Number(dedupExisting.source_page_id), event_page_id: dedupExisting.event_page_id == null ? null : Number(dedupExisting.event_page_id) };
+  }
+
+  const [inserted] = (await exec.run(sqlFragment`
+    INSERT INTO timeline_entries (page_id, date, source, summary, detail, source_page_id, event_page_id)
+    VALUES (${target.id}, ${params.date}::date, ${source}, ${summary}, ${detail}, ${sourcePage.id}, ${eventPageId})
+    ON CONFLICT DO NOTHING
+    RETURNING id`)).rows as Array<{ id: number }>;
+  if (inserted) {
+    return { inserted: true, id: Number(inserted.id), source_page_id: sourcePage.id, event_page_id: eventPageId };
+  }
+
+  const racedDedup = await timelineDedupRow(exec, target.id, params.date, summary, source);
+  const racedEvent = eventPageId === null ? null : await timelineEventDateRow(exec, eventPageId, params.date);
+  if (racedEvent && racedEvent.id !== racedDedup?.id) return eventDateTaken();
+  if (racedDedup) {
+    if (!matchingPointers(racedDedup, sourcePage.id, eventPageId)) {
+      return existingRowDiffers(racedDedup.source_page_id !== sourcePage.id ? 'source_page_id' : 'event_page_id');
+    }
+    return { inserted: false, id: Number(racedDedup.id), source_page_id: Number(racedDedup.source_page_id), event_page_id: racedDedup.event_page_id == null ? null : Number(racedDedup.event_page_id) };
+  }
+  if (racedEvent) return eventDateTaken();
+  return existingRowDiffers('source_page_id');
+}
 
 
 export async function addTimelineEntriesBatch(exec: SqlExecutor, entries: TimelineBatchInput[]): Promise<number> {
