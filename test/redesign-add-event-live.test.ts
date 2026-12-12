@@ -1,5 +1,5 @@
 /** Slice 2a1b: the local on-disk PGLite add_event path and its managed-mode guard. */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -122,6 +122,28 @@ describe('addEventLive on local on-disk PGLite', () => {
     expectHold(await db.addEventEntry(input, context(false)));
     expectHold(await db.addEventEntry(input, context(false, false)));
     expect(await rowCount(db, 'people/closed-target')).toBe(0);
+  });
+
+  test('managed live contexts are held before a transaction on in-memory and on-disk PGLite', async () => {
+    const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
+    const memory = new PGLiteEngine();
+    await memory.connect({});
+    const disk = requireEngine();
+    const input = params('people/unused', 1, 'Managed live event');
+
+    try {
+      for (const candidate of [memory, disk]) {
+        const transaction = spyOn(candidate, 'transaction');
+        try {
+          expectHold(await candidate.addEventEntry(input, context(true, true)));
+          expect(transaction).not.toHaveBeenCalled();
+        } finally {
+          transaction.mockRestore();
+        }
+      }
+    } finally {
+      await memory.disconnect();
+    }
   });
 
   test('acceptance 5: managed brains are held after the transactional mode read, before the trigger', async () => {

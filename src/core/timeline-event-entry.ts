@@ -62,6 +62,7 @@ export async function addEventEntry(
   const sourceId = params.source_id ?? 'default';
   const attribution = { ...ctx.attribution, trust: ctx.trust };
   try {
+    if (ctx.live === true && ctx.managed) throw managedModeHold;
     return await engine.transaction(async tx => {
       const managed = ctx.live === true
         ? await readManagedMode(tx, { lock: 'share' }).catch(() => { throw managedModeHold; })
