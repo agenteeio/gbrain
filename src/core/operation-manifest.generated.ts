@@ -2511,6 +2511,66 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
     "area": "timeline"
   },
   {
+    "name": "add_event",
+    "idempotent": true,
+    "outputRedaction": "no_stored_text",
+    "description": "Add a sourced event to a page timeline. Set caused_by_event to the page id of the event that caused this one; it is stored as the timeline event page link.",
+    "params": {
+      "source_id": {
+        "type": "string",
+        "description": "Write to this source. Defaults to the active source."
+      },
+      "page_slug": {
+        "type": "string",
+        "required": true,
+        "description": "Slug of the page whose timeline receives this event."
+      },
+      "date": {
+        "type": "string",
+        "required": true,
+        "description": "Event date as YYYY-MM-DD."
+      },
+      "summary": {
+        "type": "string",
+        "required": true,
+        "description": "A short event summary."
+      },
+      "detail": {
+        "type": "string",
+        "description": "Optional event detail."
+      },
+      "source_page_id": {
+        "type": "integer",
+        "required": true,
+        "description": "Page id for the source that supports this event."
+      },
+      "caused_by_event": {
+        "type": "integer",
+        "description": "Optional page id for the event that caused this one."
+      }
+    },
+    "mutating": true,
+    "scope": "write",
+    "localOnly": true,
+    "cliOnly": {
+      "argv": [
+        "gbrain",
+        "call",
+        "add_event",
+        "<params_json>"
+      ]
+    },
+    "cliHints": {
+      "name": "add-event",
+      "positional": [
+        "page_slug",
+        "date",
+        "summary"
+      ]
+    },
+    "area": "timeline"
+  },
+  {
     "name": "get_timeline",
     "mutating": false,
     "idempotent": true,

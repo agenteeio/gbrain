@@ -110,6 +110,7 @@ export const OPERATION_LOADERS: Record<string, readonly [() => Promise<Record<st
   "traverse_graph": [load_links, "linksOperations"],
   "wanted_pages": [load_links, "linksOperations"],
   "add_timeline_entry": [load_timeline, "timelineOperations"],
+  "add_event": [load_timeline, "timelineOperations"],
   "get_timeline": [load_timeline, "timelineOperations"],
   "get_stats": [load_admin, "adminOperations"],
   "get_health": [load_admin, "adminOperations"],

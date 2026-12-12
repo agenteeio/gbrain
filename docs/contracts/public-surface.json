@@ -2,6 +2,7 @@
   "version": 1,
   "cli-command": [
     "gbrain access",
+    "gbrain add-event",
     "gbrain advisor",
     "gbrain agent",
     "gbrain anomalies",
@@ -226,6 +227,13 @@
     "gbrain write-requests"
   ],
   "cli-flag": [
+    "gbrain add-event --caused-by-event",
+    "gbrain add-event --date",
+    "gbrain add-event --detail",
+    "gbrain add-event --page-slug",
+    "gbrain add-event --source-id",
+    "gbrain add-event --source-page-id",
+    "gbrain add-event --summary",
     "gbrain apply-migrations --accept-reviewed-inventory",
     "gbrain apply-migrations --acknowledge-no-backup",
     "gbrain apply-migrations --backup-confirmed",

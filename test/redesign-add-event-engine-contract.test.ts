@@ -1,7 +1,8 @@
 /** Source-level checks that remain runnable in host copies missing engine dependencies. */
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { item9PostgresUrl } from './helpers/item9-postgres.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
@@ -10,6 +11,10 @@ const engineSqlSource = read('src/core/engine-sql/timeline.ts');
 const wrapperSource = read('src/core/timeline-event-entry.ts');
 const pgliteSource = read('src/core/pglite-engine.ts');
 const postgresSource = read('src/core/postgres-engine.ts');
+const timelineOpsSource = read('src/core/ops/timeline.ts');
+const seedScriptPath = join(ROOT, 'scripts/seed-postgres-test-brain.ts');
+
+item9PostgresUrl();
 
 describe('addEventEntry acceptance source contracts', () => {
   test('acceptance 1: typed input/output and timeline readback id', () => {
@@ -58,16 +63,29 @@ describe('addEventEntry acceptance source contracts', () => {
     expect(wrapperSource).toContain('withCoordinatedWrite(tx, [sourceId], write, attribution)');
     expect(wrapperSource).toContain('withWriteAttribution(tx, attribution, write)');
     expect(wrapperSource).toContain('trust: ctx.trust');
-    expect(wrapperSource).toContain('engine.addEventEntry(params, { attribution, trust, managed: false, live: true })');
-    expect(wrapperSource).toContain('live add_event wrapper; engine method enforces on-disk, managed and attribution guards');
+    expect(wrapperSource).toContain('engine.addEventEntry(params, { ...ctx, live: true })');
+    expect(wrapperSource).toContain('if (ctx.managed) return Promise.resolve(liveModeHold)');
+    expect(wrapperSource).toContain('local add_event doorway');
     expect(wrapperSource).toContain('if (error === managedModeHold)');
   });
 
-  test('acceptance 7: Postgres stays closed and saved PGLite requires the explicit unmanaged live path', () => {
+  test('acceptance 7: Postgres and saved PGLite require the explicit unmanaged live path', () => {
     expect(pgliteSource).toContain('!this._savedConfig?.database_path || (ctx.live === true && !ctx.managed)');
-    expect(postgresSource).toContain('params, ctx, false);');
+    expect(postgresSource).toContain('ctx.live === true && !ctx.managed');
     expect(wrapperSource.indexOf('if (!fixtureAllowed)')).toBeLessThan(wrapperSource.indexOf('engine.transaction(async tx =>'));
-    expect(wrapperSource).toContain('on local on-disk PGLite brains through the live path');
+    expect(wrapperSource).toContain('unmanaged local Postgres or on-disk PGLite brains through the live path');
     expect(engineSqlSource).toContain('export async function addTimelineEntry(');
+  });
+
+  test('item 9: Postgres TEST brain seed is synthetic and add_event has one live wiring', () => {
+    expect(existsSync(seedScriptPath)).toBe(true);
+    const seedScript = readFileSync(seedScriptPath, 'utf8');
+    expect(seedScript).toContain('item9-test');
+    expect(seedScript).toContain('events/');
+    expect(seedScript).not.toMatch(/client[_ -]name|private|credentials/i);
+
+    expect(timelineOpsSource).toContain("name: 'add_event'");
+    expect(timelineOpsSource).toContain('caused_by_event');
+    expect(timelineOpsSource.match(/addEventLive\s*\(/g) ?? []).toHaveLength(1);
   });
 });

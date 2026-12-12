@@ -15,9 +15,17 @@ import type {
   AddEventEntryContext, AddEventEntryParams, AddEventEntryResult, AddEventEntryWrite, BrainEngine,
 } from '../src/core/engine.ts';
 import { resetPgliteState } from './helpers/reset-pglite.ts';
+import { ensureItem9EmbeddingConfig, item9PostgresUrl } from './helpers/item9-postgres.ts';
+import { seedPostgresTestBrain } from '../scripts/seed-postgres-test-brain.ts';
+
+const postgresUrl = item9PostgresUrl();
 
 let requestSequence = 0;
-function context(managed = false, principalId = 'add-event-fixture'): AddEventEntryContext {
+function context(
+  managed = false,
+  principalId = 'add-event-fixture',
+  live: boolean | undefined = postgresUrl ? true : undefined,
+): AddEventEntryContext {
   requestSequence += 1;
   const suffix = String(requestSequence).padStart(12, '0');
   return {
@@ -27,6 +35,7 @@ function context(managed = false, principalId = 'add-event-fixture'): AddEventEn
     },
     trust: { tier: 'agent_written' as const, origin: null },
     managed,
+    ...(live === undefined ? {} : { live }),
   };
 }
 
@@ -87,14 +96,21 @@ function expectWrite(result: AddEventEntryResult): asserts result is AddEventEnt
 }
 
 describe('addEventEntry runtime acceptance checks', () => {
-  let engine!: PGLiteEngineType;
+  let engine!: BrainEngine;
   let disk!: PGLiteEngineType;
   let scratch = '';
 
   beforeAll(async () => {
     const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
-    engine = new PGLiteEngine();
-    await engine.connect({});
+    if (postgresUrl) {
+      const { PostgresEngine } = await import('../src/core/postgres-engine.ts');
+      engine = new PostgresEngine();
+      await engine.connect({ database_url: postgresUrl });
+    } else {
+      engine = new PGLiteEngine();
+      await engine.connect({});
+    }
+    if (postgresUrl) await ensureItem9EmbeddingConfig(engine);
     await engine.initSchema();
 
     scratch = mkdtempSync(join(tmpdir(), 'gbrain-add-event-disk-'));
@@ -104,7 +120,8 @@ describe('addEventEntry runtime acceptance checks', () => {
   });
 
   beforeEach(async () => {
-    await resetPgliteState(engine);
+    await resetPgliteState(engine as unknown as PGLiteEngineType);
+    if (postgresUrl) await seedPostgresTestBrain(engine);
   });
 
   afterAll(async () => {
@@ -387,7 +404,7 @@ describe('addEventEntry runtime acceptance checks', () => {
     });
   });
 
-  test('acceptance 6: managed and unmanaged inserts carry request and principal attribution', async () => {
+  test('acceptance 6: unmanaged writes are attributed; managed writes are engine-aware', async () => {
     await withMemoryFixture(async engine => {
       const sourcePageId = await makePage(engine, 'notes/attribution-source');
       await makePage(engine, 'people/unmanaged-attribution-target');
@@ -399,9 +416,8 @@ describe('addEventEntry runtime acceptance checks', () => {
       await engine.executeRaw('UPDATE persistence_brain SET enabled=true WHERE singleton=1');
       const managed = await engine.addEventEntry(params('people/managed-attribution-target', sourcePageId), managedContext);
       expectWrite(unmanaged);
-      expectWrite(managed);
 
-      for (const [result, ctx] of [[unmanaged, unmanagedContext], [managed, managedContext]] as const) {
+      const expectAttribution = async (result: AddEventEntryWrite, ctx: AddEventEntryContext) => {
         const [row] = await engine.executeRaw<{
           request_id: string | null; principal_kind: string | null; principal_id: string | null; tier: string | null;
         }>(`SELECT write_request_id::text AS request_id, write_principal_kind AS principal_kind,
@@ -412,11 +428,25 @@ describe('addEventEntry runtime acceptance checks', () => {
           principal_id: ctx.attribution.principal.id,
           tier: 'agent_written',
         });
+      };
+      await expectAttribution(unmanaged, unmanagedContext);
+
+      if (postgresUrl) {
+        expectHold(managed, 'write_tool_not_enabled');
+        expect(await rowCount(engine, 'people/managed-attribution-target')).toBe(0);
+
+        const persistedManaged = await engine.addEventEntry(
+          params('people/managed-attribution-target', sourcePageId), context(false, 'add-event-persisted-managed'));
+        expectHold(persistedManaged, 'write_tool_not_enabled');
+        expect(await rowCount(engine, 'people/managed-attribution-target')).toBe(0);
+      } else {
+        expectWrite(managed);
+        await expectAttribution(managed, managedContext);
       }
     });
   });
 
-  test('acceptance 7: unsupported engines stay closed; on-disk PGLite refuses direct calls; legacy timeline insert remains unchanged', async () => {
+  test('acceptance 7: saved engines write only through the live path; legacy timeline insert remains unchanged', async () => {
     const { addEventLive } = await import('../src/core/timeline-event-entry.ts');
     const { PostgresEngine } = await import('../src/core/postgres-engine.ts');
     const postgres = new PostgresEngine();
@@ -424,13 +454,11 @@ describe('addEventEntry runtime acceptance checks', () => {
     let queries = 0;
     (postgres as any).transaction = async () => { transactions += 1; throw new Error('transaction must not start'); };
     (postgres as any).executeRaw = async () => { queries += 1; throw new Error('query must not run'); };
-    const postgresResult = await postgres.addEventEntry(params('people/not-read', 123), context());
+    const postgresResult = await postgres.addEventEntry(params('people/not-read', 123), context(false, 'unconfigured-postgres', false));
     expectHold(postgresResult, 'write_tool_not_enabled');
     expect(transactions).toBe(0);
 
-    const postgresContext = context();
-    const postgresLiveResult = await addEventLive(
-      postgres, params('people/not-read', 123), postgresContext.attribution, postgresContext.trust);
+    const postgresLiveResult = await addEventLive(postgres, params('people/not-read', 123), context(false, 'unconfigured-postgres-live'));
     expectHold(postgresLiveResult, 'write_tool_not_enabled');
     expect(transactions).toBe(0);
     expect(queries).toBe(0);
@@ -438,14 +466,34 @@ describe('addEventEntry runtime acceptance checks', () => {
     const { RustEngine } = await import('../src/core/rust-engine.ts');
     const rust = new RustEngine({ addon: {}, databasePath: 'unused' });
     const rustContext = context();
-    await expect(addEventLive(rust, params('people/not-read', 123), rustContext.attribution, rustContext.trust))
+    await expect(addEventLive(rust, params('people/not-read', 123), { ...rustContext, live: true }))
       .rejects.toMatchObject({ code: 'engine_capability_missing' });
 
     const sourcePageId = await makePage(disk, 'notes/disk-source');
     await makePage(disk, 'people/disk-target');
-    const diskResult = await disk.addEventEntry(params('people/disk-target', sourcePageId), context());
+    const diskInput = params('people/disk-target', sourcePageId);
+    const diskResult = await disk.addEventEntry(diskInput, context(false, 'saved-pglite-direct', false));
     expectHold(diskResult, 'write_tool_not_enabled');
     expect(await rowCount(disk, 'people/disk-target')).toBe(0);
+    const diskLiveResult = await addEventLive(disk, diskInput, context(false, 'saved-pglite-live'));
+    expectWrite(diskLiveResult);
+    expect(diskLiveResult).toMatchObject({ inserted: true, source_page_id: sourcePageId });
+    expect(await rowCount(disk, 'people/disk-target')).toBe(1);
+
+    if (postgresUrl) {
+      const postgresSourcePageId = await makePage(engine, 'notes/postgres-live-source');
+      await makePage(engine, 'people/postgres-live-target');
+      const postgresInput = params('people/postgres-live-target', postgresSourcePageId);
+      const directPostgresResult = await engine.addEventEntry(
+        postgresInput, context(false, 'connected-postgres-direct', false));
+      expectHold(directPostgresResult, 'write_tool_not_enabled');
+      expect(await rowCount(engine, 'people/postgres-live-target')).toBe(0);
+
+      const livePostgresResult = await addEventLive(engine, postgresInput, context(false, 'connected-postgres-live'));
+      expectWrite(livePostgresResult);
+      expect(livePostgresResult).toMatchObject({ inserted: true, source_page_id: postgresSourcePageId });
+      expect(await rowCount(engine, 'people/postgres-live-target')).toBe(1);
+    }
 
     await withMemoryFixture(async engine => {
       await makePage(engine, 'people/legacy-timeline-target');

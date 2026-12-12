@@ -164,7 +164,7 @@ export const operations: Operation[] = [
   // Links (add_link, remove_link, get_links, get_backlinks,
   // list_link_sources, traverse_graph) — ops/links.ts
   ...linksOperations,
-  // Timeline (add_timeline_entry, get_timeline) — ops/timeline.ts
+  // Timeline (add_timeline_entry, add_event, get_timeline) — ops/timeline.ts
   ...timelineOperations,
   // Admin (get_stats, get_health, run_doctor, get_versions, revert_version
   // + get_brain_identity) — ops/admin.ts; get_write_attribution — ops/attribution.ts; confirm_memory — ops/trust.ts

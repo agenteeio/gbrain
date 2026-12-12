@@ -1985,7 +1985,7 @@ export interface BrainEngine {
   getTags(slug: string, opts?: { sourceId?: string; sourceIds?: string[]; excludePrivate?: boolean; liveOnly?: boolean }): Promise<string[]>;
 
   // Timeline
-  /** Fixture-only event timeline write; Postgres and on-disk PGLite return `write_tool_not_enabled`. */
+  /** Event writes: fixtures are allowed in memory; saved engines require unmanaged local live context. */
   addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult>;
   /**
    * Insert a timeline entry. By default verifies the page exists and throws if not.

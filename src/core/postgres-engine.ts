@@ -2033,7 +2033,7 @@ export class PostgresEngine implements BrainEngine {
   }
 
   // Timeline
-  async addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult> { return runAddEventEntry(this, tx => (tx as PostgresEngine).engineSql, params, ctx, false); }
+  async addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult> { return runAddEventEntry(this, tx => (tx as PostgresEngine).engineSql, params, ctx, Boolean(this._savedConfig?.database_url) && ctx.live === true && !ctx.managed); }
 
   async addTimelineEntry(
     slug: string,

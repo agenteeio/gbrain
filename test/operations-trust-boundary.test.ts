@@ -224,6 +224,7 @@ describe('mcpOperations filter — localOnly ops are excluded from the HTTP-expo
     // When this fails: verify the change is intentional, then update the
     // literal in the same commit.
     const LOCAL_ONLY_SNAPSHOT = [
+      'add_event',
       'chronicle_backfill',
       'code_traversal_cache_clear',
       // v0.46.31.0 chat-connectors wave: both drive local connector CLIs +

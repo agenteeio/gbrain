@@ -1,5 +1,8 @@
 import { submitPageMutation } from '../persistence/page-mutations.ts';
 import { MERGE_PRECONDITION_PARAMS, WRITE_REQUEST_PARAM } from '../persistence/params.ts';
+import { maintenanceAttribution } from '../persistence/attribution.ts';
+import { addEventLive, type AddEventEntryParams } from '../timeline-event-entry.ts';
+import type { WriteTrust } from '../trust/tier.ts';
 /**
  * Timeline operation cluster — pure move from operations.ts (v0.46.x
  * tranche 1). Op consts stay module-private; `timelineOperations` below
@@ -73,6 +76,54 @@ const add_timeline_entry: Operation = {
   cliHints: { name: 'timeline-add', positional: ['slug', 'date', 'summary'] },
 };
 
+const add_event: Operation = {
+  name: 'add_event',
+  idempotent: true,
+  outputRedaction: 'no_stored_text',
+  description: 'Add a sourced event to a page timeline. Set caused_by_event to the page id of the event that caused this one; it is stored as the timeline event page link.',
+  params: {
+    source_id: { type: 'string', description: 'Write to this source. Defaults to the active source.' },
+    page_slug: { type: 'string', required: true, description: 'Slug of the page whose timeline receives this event.' },
+    date: { type: 'string', required: true, description: 'Event date as YYYY-MM-DD.' },
+    summary: { type: 'string', required: true, description: 'A short event summary.' },
+    detail: { type: 'string', description: 'Optional event detail.' },
+    source_page_id: { type: 'integer', required: true, description: 'Page id for the source that supports this event.' },
+    caused_by_event: { type: 'integer', description: 'Optional page id for the event that caused this one.' },
+  },
+  mutating: true,
+  scope: 'write',
+  localOnly: true,
+  cliOnly: { argv: ['gbrain', 'call', 'add_event', '<params_json>'] },
+  handler: async (ctx, p) => {
+    if (ctx.remote !== false) {
+      throw opError('permission_denied', 'add_event is available only to a trusted local caller.', 'Run this write through the local GBrain host.');
+    }
+    if (ctx.dryRun) return { dry_run: true, action: 'add_event', page_slug: p.page_slug };
+    assertTimelineDate(ctx, p.date);
+
+    const sourceId = parseSourceIdParam(p.source_id, 'add_event') ?? ctx.sourceId ?? 'default';
+    const attribution = await maintenanceAttribution(ctx.engine);
+    const trust: WriteTrust = { tier: 'agent_written', origin: null };
+    const params: AddEventEntryParams = {
+      source_id: sourceId,
+      page_slug: String(p.page_slug),
+      date: String(p.date),
+      summary: String(p.summary),
+      source_page_id: Number(p.source_page_id),
+      ...(typeof p.detail === 'string' ? { detail: p.detail } : {}),
+      ...(typeof p.caused_by_event === 'number' ? { event_page_id: p.caused_by_event } : {}),
+    };
+
+    return addEventLive(ctx.engine, params, {
+      attribution: { ...attribution, trust },
+      trust,
+      managed: false,
+      live: true,
+    });
+  },
+  cliHints: { name: 'add-event', positional: ['page_slug', 'date', 'summary'] },
+};
+
 const get_timeline: Operation = {
   name: 'get_timeline',
   mutating: false,
@@ -121,4 +172,4 @@ const get_timeline: Operation = {
 
 
 // Ops in EXACTLY the canonical `operations` array order.
-export const timelineOperations: Operation[] = [add_timeline_entry, get_timeline];
+export const timelineOperations: Operation[] = [add_timeline_entry, add_event, get_timeline];

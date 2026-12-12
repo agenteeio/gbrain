@@ -22,6 +22,7 @@ op	remove_tag	coordinator	submitPageMutation admits a journaled page mutation.
 op	add_link	coordinator	submitPageMutation admits a journaled page mutation of the from page's links fence; the edge is projected from it.
 op	remove_link	coordinator	submitPageMutation, same boundary as add_link; the apply also deletes the matching database-only edges.
 op	add_timeline_entry	coordinator	submitPageMutation admits a journaled page mutation.
+op	add_event	early_refusal	Refuses on a managed brain before any write; the local live doorway admits only unmanaged brains.
 op	revert_version	coordinator	submitPageMutation admits a journaled page mutation.
 op	edit_page	coordinator	submitPageMutation admits a journaled page mutation; edits apply to the locked snapshot.
 op	append_page	coordinator	submitPageMutation admits a journaled page mutation; the append applies to the locked snapshot.
