@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PGLiteEngine } from '../src/core/pglite-engine.ts';
+import { cliRenderContext, toAgentError } from '../src/core/agent-output.ts';
 import type { AddEventEntryContext, AddEventEntryParams, BrainEngine } from '../src/core/engine.ts';
 import type { OperationContext } from '../src/core/ops/contract.ts';
 import { operations } from '../src/core/operations.ts';
@@ -294,8 +295,20 @@ describe('addEventLive on local test brains', () => {
 
     await db.executeRaw('UPDATE persistence_brain SET enabled=true WHERE singleton=1');
     try {
-      await expect(addEventOperation().handler(operationContext(db), input))
-        .rejects.toMatchObject({ code: 'write_tool_not_enabled', message: expect.stringContaining('Event-entry writes are enabled') });
+      let thrown: unknown;
+      try {
+        await addEventOperation().handler(operationContext(db), input);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toMatchObject({
+        code: 'permission_denied',
+        reason: 'write_tool_not_enabled',
+        message: expect.stringContaining('Event-entry writes are enabled'),
+      });
+      const envelope = toAgentError(thrown, { transport: 'cli', command: 'add_event', render: cliRenderContext() });
+      expect(envelope).toMatchObject({ class: 'caller', reason: 'write_tool_not_enabled' });
+      expect(envelope.fix?.argv).not.toEqual(['gbrain', 'doctor', '--json']);
       expect(await rowCount(db, targetSlug, sourceId)).toBe(0);
     } finally {
       await db.executeRaw('UPDATE persistence_brain SET enabled=false WHERE singleton=1');

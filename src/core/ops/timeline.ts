@@ -1,7 +1,7 @@
 import { submitPageMutation } from '../persistence/page-mutations.ts';
 import { MERGE_PRECONDITION_PARAMS, WRITE_REQUEST_PARAM } from '../persistence/params.ts';
 import { maintenanceAttribution } from '../persistence/attribution.ts';
-import { addEventLive, type AddEventEntryParams } from '../timeline-event-entry.ts';
+import { addEventLive, type AddEventEntryHold, type AddEventEntryParams } from '../timeline-event-entry.ts';
 import type { WriteTrust } from '../trust/tier.ts';
 /**
  * Timeline operation cluster — pure move from operations.ts (v0.46.x
@@ -76,6 +76,18 @@ const add_timeline_entry: Operation = {
   cliHints: { name: 'timeline-add', positional: ['slug', 'date', 'summary'] },
 };
 
+const ADD_EVENT_HOLD_CODES: Record<AddEventEntryHold['code'], 'page_not_found' | 'permission_denied' | 'invalid_params'> = {
+  source_missing: 'page_not_found',
+  page_missing: 'page_not_found',
+  event_page_missing: 'page_not_found',
+  write_tool_not_enabled: 'permission_denied',
+  cross_source_refused: 'permission_denied',
+  private_source_refused: 'permission_denied',
+  date_invalid: 'invalid_params',
+  event_date_taken: 'invalid_params',
+  existing_row_differs: 'invalid_params',
+};
+
 const add_event: Operation = {
   name: 'add_event',
   idempotent: true,
@@ -120,8 +132,8 @@ const add_event: Operation = {
       managed: false,
       live: true,
     });
-    if ('code' in result) throw opError(result.code as Parameters<typeof opError>[0], result.reason,
-      `No event was written; resolve the ${result.field} hold before retrying.`, { reason: result.reason });
+    if ('code' in result) throw opError(ADD_EVENT_HOLD_CODES[result.code], result.reason,
+      `No event was written; resolve the ${result.field} hold before retrying.`, { reason: result.code });
     return result;
   },
   cliHints: { name: 'add-event', positional: ['page_slug', 'date', 'summary'] },
