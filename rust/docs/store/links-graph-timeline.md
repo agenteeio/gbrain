@@ -35,7 +35,7 @@ the origin.
 | `brain.traversePathsDetailed(slug, opts?)` | `{ paths, truncated }`; at most 5,000 edges, `truncated` when more exist | `traversePathsDetailed` |
 | `brain.addTimelineEntry(slug, { date, summary, source?, detail? }, { sourceId?, skipExistenceCheck? }?)` | `true` when a row was written, `false` for a duplicate (same page, date, summary and source) | `addTimelineEntry` |
 | `brain.addTimelineEntriesBatch(entries)` | inserted count; entries of missing pages are skipped | `addTimelineEntriesBatch` |
-| `brain.getTimeline(slug, { limit?, after?, before?, sourceId?, sourceIds? }?)` | `{ id, page_id, date, source, summary, detail, event_page_id, created_at }[]`, `date DESC, id DESC`, default `limit` 100, `0` for all | `getTimeline` |
+| `brain.getTimeline(slug, { limit?, after?, before?, sourceId?, sourceIds? }?)` | `{ id, page_id, date, source, summary, detail, event_page_id, source_page_id, created_at }[]`, `date DESC, id DESC`, default `limit` 100, `0` for all | `getTimeline` |
 
 Where this engine differs from PGLite:
 
@@ -45,8 +45,9 @@ Where this engine differs from PGLite:
 - Dates: `YYYY-MM-DD` or `YYYY/MM/DD`, optionally followed by `T` or a space and a time that is
   ignored (`2026-01-05T23:30:00-05:00` is `2026-01-05`, as in PGLite). Other spellings Postgres
   casts are refused `invalid_argument`, as is a date that does not exist.
-- `getTimeline` rows carry the `TimelineEntry` fields only, not the write-provenance and
-  `trust_tier` columns of the table (PGLite returns them `null` and `"unknown"` for these writes).
+- `getTimeline` rows preserve `source_page_id` as a number or `null` (the timeline write methods
+  leave it `null`); the TypeScript shell supplies the other write-provenance and `trust_tier`
+  defaults PGLite returns for these writes.
 - `excludePrivate: true`, `temporal`, `page` (keyset paging of paths) and `eligibility` reject
   `invalid_argument` instead of being ignored. The TypeScript shell must not send them here.
 
