@@ -1,27 +1,48 @@
 /** Slice 2a1b: the local on-disk PGLite add_event path and its managed-mode guard. */
-import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PGLiteEngine } from '../src/core/pglite-engine.ts';
 import type { AddEventEntryContext, AddEventEntryParams, BrainEngine } from '../src/core/engine.ts';
-import type { WriteAttribution } from '../src/core/persistence/attribution.ts';
-import type { WriteTrust } from '../src/core/trust/tier.ts';
+import type { OperationContext } from '../src/core/ops/contract.ts';
+import { operations } from '../src/core/operations.ts';
 import { addEventEntry, addEventLive } from '../src/core/timeline-event-entry.ts';
+import { resetPgliteState } from './helpers/reset-pglite.ts';
+import { ensureItem9EmbeddingConfig, item9PostgresUrl } from './helpers/item9-postgres.ts';
+import { seedPostgresTestBrain } from '../scripts/seed-postgres-test-brain.ts';
+
+const postgresUrl = item9PostgresUrl();
 
 let engine: BrainEngine | undefined;
 let memoryEngine: PGLiteEngine | undefined;
 let scratch = '';
+let pgSeed: Awaited<ReturnType<typeof seedPostgresTestBrain>> | undefined;
 
 beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), 'gbrain-add-event-live-'));
-  engine = new PGLiteEngine();
-  await engine.connect({ database_path: join(scratch, 'brain.pglite') });
+  if (postgresUrl) {
+    const { PostgresEngine } = await import('../src/core/postgres-engine.ts');
+    engine = new PostgresEngine();
+    await engine.connect({ database_url: postgresUrl });
+  } else {
+    engine = new PGLiteEngine();
+    await engine.connect({ database_path: join(scratch, 'brain.pglite') });
+  }
+  if (postgresUrl) await ensureItem9EmbeddingConfig(engine);
   await engine.initSchema();
   memoryEngine = new PGLiteEngine();
   await memoryEngine.connect({});
 }, 120_000);
+
+beforeEach(async () => {
+  pgSeed = undefined;
+  if (postgresUrl && engine) {
+    await resetPgliteState(engine as PGLiteEngine);
+    pgSeed = await seedPostgresTestBrain(engine);
+  }
+});
 
 afterAll(async () => {
   try { await Promise.all([memoryEngine?.disconnect(), engine?.disconnect()]); }
@@ -40,12 +61,6 @@ function context(managed = false, live?: boolean): AddEventEntryContext {
     managed,
     ...(live === undefined ? {} : { live }),
   };
-}
-
-const trust: WriteTrust = { tier: 'agent_written', origin: null };
-
-function newAttribution(): WriteAttribution {
-  return { requestId: randomUUID(), principal: { kind: 'application', id: 'add-event-live-test' } };
 }
 
 async function makePage(engine: BrainEngine, slug: string, type = 'note'): Promise<number> {
@@ -77,17 +92,17 @@ function expectHold(result: unknown): void {
   expect(result).toHaveProperty('code', 'write_tool_not_enabled');
 }
 
-describe('addEventLive on local on-disk PGLite', () => {
+describe('addEventLive on local test brains', () => {
   test('acceptance 2: writes and replays the same event row', async () => {
     const db = requireEngine();
     const sourcePageId = await makePage(db, 'notes/live-source');
     await makePage(db, 'people/live-target');
     const input = params('people/live-target', sourcePageId, 'Local live event');
 
-    const first = await addEventLive(db, input, newAttribution(), trust);
+    const first = await addEventLive(db, input, context(false, true));
     expect(first).toMatchObject({ inserted: true, source_page_id: sourcePageId, event_page_id: null });
     if ('code' in first) throw new Error(`expected a write, received ${first.code}`);
-    const replay = await addEventLive(db, input, newAttribution(), trust);
+    const replay = await addEventLive(db, input, context(false, true));
     expect(replay).toMatchObject({ inserted: false, id: first.id });
     expect(await rowCount(db, 'people/live-target')).toBe(1);
   });
@@ -101,8 +116,8 @@ describe('addEventLive on local on-disk PGLite', () => {
     const pairs = await Promise.all(Array.from({ length: 20 }, (_, index) => {
       const pairInput = { ...input, summary: `${input.summary} ${index}` };
       return Promise.all([
-        addEventLive(db, pairInput, newAttribution(), trust),
-        addEventLive(db, pairInput, newAttribution(), trust),
+        addEventLive(db, pairInput, context(false, true)),
+        addEventLive(db, pairInput, context(false, true)),
       ]);
     }));
     for (const [left, right] of pairs) {
@@ -125,6 +140,18 @@ describe('addEventLive on local on-disk PGLite', () => {
     expectHold(await db.addEventEntry(input, context(false)));
     expectHold(await db.addEventEntry(input, context(false, false)));
     expect(await rowCount(db, 'people/closed-target')).toBe(0);
+  });
+
+  test('acceptance 4: addEventLive returns a typed hold for an explicit managed context', async () => {
+    const db = requireEngine();
+    const input = params('people/managed-live-wrapper', 1, 'Managed wrapper event');
+    const delegated = spyOn(db, 'addEventEntry');
+    try {
+      expectHold(await addEventLive(db, input, context(true, true)));
+      expect(delegated).not.toHaveBeenCalled();
+    } finally {
+      delegated.mockRestore();
+    }
   });
 
   test('managed live contexts are held before a transaction on in-memory and on-disk PGLite', async () => {
@@ -150,7 +177,7 @@ describe('addEventLive on local on-disk PGLite', () => {
     const input = params('people/managed-target', sourcePageId, 'Managed live event');
     await db.executeRaw('UPDATE persistence_brain SET enabled=true WHERE singleton=1');
     try {
-      expectHold(await db.addEventEntry(input, context(false, true)));
+      expectHold(await addEventLive(db, input, context(false, true)));
       expect(await rowCount(db, 'people/managed-target')).toBe(0);
     } finally {
       await db.executeRaw('UPDATE persistence_brain SET enabled=false WHERE singleton=1');
@@ -181,5 +208,49 @@ describe('addEventLive on local on-disk PGLite', () => {
     expectHold(result);
     expect(transactionRejected).toBe(true);
     expect(writeCalls).toBe(0);
+  });
+
+  test('acceptance 5: add_event writes a user supplied causal event link', async () => {
+    const db = requireEngine();
+    const sourceId = pgSeed?.source_id ?? 'default';
+    const sourcePageId = pgSeed?.source_page_id ?? await makePage(db, 'notes/tool-source');
+    const targetSlug = pgSeed ? 'people/target' : 'people/tool-target';
+    if (!pgSeed) await makePage(db, targetSlug);
+    const causedByEvent = pgSeed?.caused_by_event ?? await makePage(db, 'events/tool-cause', 'event');
+    const input = {
+      source_id: sourceId,
+      page_slug: targetSlug,
+      date: '2026-04-15',
+      summary: 'Tool written event',
+      source_page_id: sourcePageId,
+      caused_by_event: causedByEvent,
+    };
+    const op = operations.find(candidate => candidate.name === 'add_event');
+    if (!op) throw new Error('add_event write tool is not registered');
+    const ctx = {
+      engine: db,
+      remote: false,
+      dryRun: false,
+      sourceId: 'default',
+      config: {},
+      logger: { info() {}, warn() {}, error() {} },
+    } as unknown as OperationContext;
+
+    const result = await op.handler(ctx, input) as { inserted?: boolean; id?: number; event_page_id?: number | null };
+    expect(result).toMatchObject({ inserted: true, event_page_id: causedByEvent });
+    const [stored] = await db.executeRaw<{ event_page_id: number | null }>(
+      'SELECT event_page_id::int AS event_page_id FROM timeline_entries WHERE id=$1', [result.id]);
+    expect(stored?.event_page_id).toBe(causedByEvent);
+
+    if (process.env.GBRAIN_TEST_ITEM9_RUN === '1') {
+      const proofDir = join(import.meta.dir, '../proof/item9');
+      mkdirSync(proofDir, { recursive: true });
+      writeFileSync(join(proofDir, 'add-event-tool-call.json'), `${JSON.stringify({
+        tool: 'add_event',
+        input,
+        response: result,
+        persisted_row: stored,
+      }, null, 2)}\n`);
+    }
   });
 });

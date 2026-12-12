@@ -17,7 +17,7 @@ export interface AddEventEntryParams {
   event_page_id?: number;
 }
 
-/** Explicit attribution, managed-mode selection and opt-in for the local live writer. */
+/** Attribution and managed-mode selection for fixture and local live writes. */
 export interface AddEventEntryContext {
   attribution: WriteAttribution;
   trust: WriteTrust;
@@ -47,6 +47,12 @@ export type AddEventEntryResult = AddEventEntryHold | AddEventEntryWrite;
 
 const managedModeHold = Symbol('add_event_managed_mode_hold');
 
+const liveModeHold: AddEventEntryHold = {
+  code: 'write_tool_not_enabled',
+  field: 'engine',
+  reason: 'Event-entry writes are enabled only on in-memory fixtures and unmanaged local Postgres or on-disk PGLite brains through the live path.',
+};
+
 /** Engine-level transaction, managed-mode guard and attribution seam for add_event. */
 export async function addEventEntry(
   engine: BrainEngine,
@@ -56,7 +62,7 @@ export async function addEventEntry(
   fixtureAllowed: boolean,
 ): Promise<AddEventEntryResult> {
   if (!fixtureAllowed) {
-    return { code: 'write_tool_not_enabled', field: 'engine', reason: 'Event-entry writes are enabled only on in-memory fixtures and on local on-disk PGLite brains through the live path.' };
+    return liveModeHold;
   }
 
   const sourceId = params.source_id ?? 'default';
@@ -75,18 +81,22 @@ export async function addEventEntry(
     });
   } catch (error) {
     if (error === managedModeHold) {
-      return { code: 'write_tool_not_enabled', field: 'engine', reason: 'Event-entry writes are enabled only on in-memory fixtures and on local on-disk PGLite brains through the live path.' };
+      return liveModeHold;
     }
     throw error;
   }
 }
 
-/** Explicit local add_event doorway; the engine method owns disk, mode and attribution guards. */
+/**
+ * Explicit local add_event doorway. The wrapper rejects a managed context
+ * immediately; the connected engine reads persisted mode under the write
+ * transaction so a managed brain also rolls back before inserting anything.
+ */
 export function addEventLive(
   engine: Pick<BrainEngine, 'addEventEntry'>,
   params: AddEventEntryParams,
-  attribution: WriteAttribution,
-  trust: WriteTrust,
+  ctx: AddEventEntryContext,
 ): Promise<AddEventEntryResult> {
-  return engine.addEventEntry(params, { attribution, trust, managed: false, live: true }); // gbrain-allow-direct-insert: live add_event wrapper; engine method enforces on-disk, managed and attribution guards
+  if (ctx.managed) return Promise.resolve(liveModeHold);
+  return engine.addEventEntry(params, { ...ctx, live: true }); // gbrain-allow-direct-insert: live add_event wrapper; engine method enforces engine and persisted-mode guards
 }

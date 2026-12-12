@@ -49,7 +49,7 @@ const OP_AREAS: Record<string, string> = {
   find_orphans: 'links', rank_entities: 'links',
   wanted_pages: 'links',
   // timeline
-  add_timeline_entry: 'timeline', get_timeline: 'timeline',
+  add_timeline_entry: 'timeline', add_event: 'timeline', get_timeline: 'timeline',
   // life chronicle
   chronicle_day: 'chronicle', chronicle_on_this_day: 'chronicle',
   chronicle_since: 'chronicle', chronicle_last_seen: 'chronicle',
