@@ -3,8 +3,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from '
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PGLiteEngine } from '../src/core/pglite-engine.ts';
+import { cliRenderContext, toAgentError } from '../src/core/agent-output.ts';
 import type { AddEventEntryContext, AddEventEntryParams, BrainEngine } from '../src/core/engine.ts';
 import type { OperationContext } from '../src/core/ops/contract.ts';
 import { operations } from '../src/core/operations.ts';
@@ -81,15 +82,32 @@ function params(pageSlug: string, sourcePageId: number, summary: string, eventPa
   };
 }
 
-async function rowCount(engine: BrainEngine, slug: string): Promise<number> {
+async function rowCount(engine: BrainEngine, slug: string, sourceId = 'default'): Promise<number> {
   const [row] = await engine.executeRaw<{ n: number }>(
     'SELECT count(*)::int AS n FROM timeline_entries WHERE page_id=(SELECT id FROM pages WHERE source_id=$1 AND slug=$2)',
-    ['default', slug]);
+    [sourceId, slug]);
   return Number(row?.n ?? 0);
 }
 
 function expectHold(result: unknown): void {
   expect(result).toHaveProperty('code', 'write_tool_not_enabled');
+}
+
+function addEventOperation() {
+  const op = operations.find(candidate => candidate.name === 'add_event');
+  if (!op) throw new Error('add_event write tool is not registered');
+  return op;
+}
+
+function operationContext(engine: BrainEngine, options: { remote?: boolean; dryRun?: boolean } = {}): OperationContext {
+  return {
+    engine,
+    remote: options.remote ?? false,
+    dryRun: options.dryRun ?? false,
+    sourceId: 'default',
+    config: {},
+    logger: { info() {}, warn() {}, error() {} },
+  } as unknown as OperationContext;
 }
 
 describe('addEventLive on local test brains', () => {
@@ -225,32 +243,75 @@ describe('addEventLive on local test brains', () => {
       source_page_id: sourcePageId,
       caused_by_event: causedByEvent,
     };
-    const op = operations.find(candidate => candidate.name === 'add_event');
-    if (!op) throw new Error('add_event write tool is not registered');
-    const ctx = {
-      engine: db,
-      remote: false,
-      dryRun: false,
-      sourceId: 'default',
-      config: {},
-      logger: { info() {}, warn() {}, error() {} },
-    } as unknown as OperationContext;
-
-    const result = await op.handler(ctx, input) as { inserted?: boolean; id?: number; event_page_id?: number | null };
+    const result = await addEventOperation().handler(operationContext(db), input) as { inserted?: boolean; id?: number; event_page_id?: number | null };
     expect(result).toMatchObject({ inserted: true, event_page_id: causedByEvent });
     const [stored] = await db.executeRaw<{ event_page_id: number | null }>(
       'SELECT event_page_id::int AS event_page_id FROM timeline_entries WHERE id=$1', [result.id]);
     expect(stored?.event_page_id).toBe(causedByEvent);
 
     if (process.env.GBRAIN_TEST_ITEM9_RUN === '1') {
-      const proofDir = join(import.meta.dir, '../proof/item9');
+      const proofDir = process.env.GBRAIN_TEST_ITEM9_PROOF_DIR
+        ? resolve(process.env.GBRAIN_TEST_ITEM9_PROOF_DIR)
+        : mkdtempSync(join(tmpdir(), 'gbrain-item9-proof-'));
+      const relativeProofDir = relative(resolve(import.meta.dir, '..'), proofDir);
+      if (!relativeProofDir || (!isAbsolute(relativeProofDir) && relativeProofDir !== '..' && !relativeProofDir.startsWith(`..${sep}`))) {
+        throw new Error('GBRAIN_TEST_ITEM9_PROOF_DIR must be outside the repository.');
+      }
       mkdirSync(proofDir, { recursive: true });
-      writeFileSync(join(proofDir, 'add-event-tool-call.json'), `${JSON.stringify({
+      const proofPath = join(proofDir, 'add-event-tool-call.json');
+      writeFileSync(proofPath, `${JSON.stringify({
         tool: 'add_event',
         input,
         response: result,
         persisted_row: stored,
       }, null, 2)}\n`);
+      console.log(`Item 9 add_event proof: ${proofPath}`);
+    }
+  });
+
+  test('add_event handler rejects remote callers', async () => {
+    await expect(addEventOperation().handler(operationContext({} as BrainEngine, { remote: true }), {}))
+      .rejects.toMatchObject({ code: 'permission_denied' });
+  });
+
+  test('add_event handler preserves the dry-run result shape', async () => {
+    await expect(addEventOperation().handler(operationContext({} as BrainEngine, { dryRun: true }), { page_slug: 'people/dry-run' }))
+      .resolves.toEqual({ dry_run: true, action: 'add_event', page_slug: 'people/dry-run' });
+  });
+
+  test('add_event handler throws a typed error for a managed-brain hold', async () => {
+    const db = requireEngine();
+    const sourceId = pgSeed?.source_id ?? 'default';
+    const sourcePageId = pgSeed?.source_page_id ?? await makePage(db, 'notes/managed-tool-source');
+    const targetSlug = pgSeed ? 'people/target' : 'people/managed-tool-target';
+    if (!pgSeed) await makePage(db, targetSlug);
+    const input = {
+      source_id: sourceId,
+      page_slug: targetSlug,
+      date: '2026-04-15',
+      summary: 'Managed brain event',
+      source_page_id: sourcePageId,
+    };
+
+    await db.executeRaw('UPDATE persistence_brain SET enabled=true WHERE singleton=1');
+    try {
+      let thrown: unknown;
+      try {
+        await addEventOperation().handler(operationContext(db), input);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toMatchObject({
+        code: 'permission_denied',
+        reason: 'write_tool_not_enabled',
+        message: expect.stringContaining('Event-entry writes are enabled'),
+      });
+      const envelope = toAgentError(thrown, { transport: 'cli', command: 'add_event', render: cliRenderContext() });
+      expect(envelope).toMatchObject({ class: 'caller', reason: 'write_tool_not_enabled' });
+      expect(envelope.fix?.argv).not.toEqual(['gbrain', 'doctor', '--json']);
+      expect(await rowCount(db, targetSlug, sourceId)).toBe(0);
+    } finally {
+      await db.executeRaw('UPDATE persistence_brain SET enabled=false WHERE singleton=1');
     }
   });
 });
