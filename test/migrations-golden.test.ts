@@ -38,9 +38,9 @@ describe('migrations full-record golden', () => {
     expect(migration).toMatchObject({
       name: 'timeline_caused_by_event',
       idempotent: true,
-      sql: 'ALTER TABLE timeline_entries ADD COLUMN IF NOT EXISTS caused_by_event INTEGER;',
     });
-    expect(migration.sql.trim().split(';').filter((statement) => statement.trim())).toHaveLength(1);
+    expect(migration.sql).toContain('ALTER TABLE timeline_entries ADD COLUMN IF NOT EXISTS caused_by_event INTEGER;');
+    expect(migration.sql).toContain('CREATE OR REPLACE FUNCTION gbrain_stamp_write_attribution()');
     expect(migration.transaction ?? true).toBe(true);
     expect(migration.handler).toBeUndefined();
     expect(migration.verify).toBeUndefined();
