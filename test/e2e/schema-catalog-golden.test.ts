@@ -41,6 +41,7 @@ import { resolve } from 'node:path';
 import { PostgresEngine } from '../../src/core/postgres-engine.ts';
 import { MIGRATIONS } from '../../src/core/migrate.ts';
 import * as db from '../../src/core/db.ts';
+import { STAMP_ROW_FUNCTION_PRE_V336 } from '../../src/core/persistence/attribution-schema.ts';
 import { assertSafeE2eDatabaseUrl } from '../helpers/db-guard.ts';
 import { expectNormalizerStable } from '../helpers/golden.ts';
 import {
@@ -71,6 +72,12 @@ const POOLED_DIRECT_URL = process.env.GBRAIN_PGBOUNCER_DIRECT_URL;
 const skipPooled = !POOLED_URL || !POOLED_DIRECT_URL;
 
 if (skip) console.log('Skipping E2E schema catalog goldens (DATABASE_URL not set)');
+
+function functionBodyFromSql(definition: string): string {
+  const match = definition.match(/AS \$fn\$([\s\S]*)\$fn\$$/);
+  if (!match) throw new Error('schema_function_definition_has_unexpected_format');
+  return match[1];
+}
 
 const CAPTURE_TIMEOUT = 240_000;
 /** Same allowlist as test/e2e/schema-drift.test.ts (Postgres-only by design). */
@@ -270,9 +277,19 @@ describe.skipIf(skip)('Postgres catalog goldens (E4, E2E)', () => {
         await engine.executeRaw(V336_ROLLBACK_SQL);
         const afterCatalog = await snapshotCatalog(postgresCatalogQuery(engine.sql));
         const diff = diffCatalogSnapshots(beforeCatalog, afterCatalog, { compareOrdinals: true });
-        expect(diff.map(({ section, key, kind }) => `${section}:${key}:${kind}`)).toEqual([
+        expect(diff.map(({ section, key, kind }) => `${section}:${key}:${kind}`).sort()).toEqual([
+          'functions:gbrain_stamp_write_attribution():changed',
           'tables:timeline_entries.caused_by_event:missing_in_actual',
         ]);
+        const [restoredAttributionFunction] = await engine.executeRaw<{ body: string }>(
+          `SELECT p.prosrc AS body
+             FROM pg_proc p
+             JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public'
+              AND p.proname = 'gbrain_stamp_write_attribution'
+              AND p.pronargs = 0`,
+        );
+        expect(restoredAttributionFunction?.body).toBe(functionBodyFromSql(STAMP_ROW_FUNCTION_PRE_V336));
 
         expect(await engine.getConfig('version')).toBe('336');
         expect(await engine.executeRaw(
