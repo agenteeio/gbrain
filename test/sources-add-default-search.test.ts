@@ -38,6 +38,22 @@ async function add(args: string[]): Promise<{ stdout: string; stderr: string }> 
   return { stdout: out.join('\n'), stderr: err.join('\n') };
 }
 
+async function sourcesCommand(args: string[]): Promise<{ stdout: string; stderr: string }> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const log = spyOn(console, 'log').mockImplementation((...a: unknown[]) => { out.push(a.join(' ')); });
+  const warn = spyOn(console, 'error').mockImplementation((...a: unknown[]) => { err.push(a.join(' ')); });
+  const raw = spyOn(process.stderr, 'write').mockImplementation(((chunk: unknown) => { err.push(String(chunk)); return true; }) as never);
+  try {
+    await runSources(engine, args);
+  } finally {
+    log.mockRestore();
+    warn.mockRestore();
+    raw.mockRestore();
+  }
+  return { stdout: out.join('\n'), stderr: err.join('\n') };
+}
+
 async function federated(id: string): Promise<unknown> {
   const rows = await engine.executeRaw<{ f: unknown }>(`SELECT config->'federated' AS f FROM sources WHERE id = $1`, [id]);
   return rows[0]?.f ?? null;
@@ -135,6 +151,36 @@ describe('federating a source on a keyless PGLite brain', () => {
     const text = out.join('\n');
     expect(text).toContain('embedding is disabled on this brain');
     expect(text).not.toContain('gbrain embed --stale');
+  });
+});
+
+describe('explicit-only source search setting', () => {
+  test('the locked unfederate mode is repeatable and plain federation commands clear it', async () => {
+    await add(['explicit-a']);
+    await engine.executeRaw(`UPDATE sources SET config = '{"federated":true,"operator_note":"keep-me"}'::jsonb WHERE id = 'explicit-a'`);
+
+    const first = JSON.parse((await sourcesCommand(['unfederate', 'explicit-a', 'explicit-only', '--json'])).stdout);
+    expect(first).toMatchObject({ id: 'explicit-a', federated: false, explicit_search_only: true });
+    const rows = await engine.executeRaw<{ config: unknown }>(`SELECT config FROM sources WHERE id = 'explicit-a'`);
+    const { parseSourceConfig } = await import('../src/core/sources-load.ts');
+    expect(parseSourceConfig(rows[0]!.config)).toMatchObject({ federated: false, explicit_search_only: true, operator_note: 'keep-me' });
+
+    const retried = JSON.parse((await sourcesCommand(['unfederate', 'explicit-a', 'explicit-only', '--json'])).stdout);
+    expect(retried).toMatchObject({ id: 'explicit-a', federated: false, explicit_search_only: true });
+    const retryRows = await engine.executeRaw<{ config: unknown }>(`SELECT config FROM sources WHERE id = 'explicit-a'`);
+    expect(parseSourceConfig(retryRows[0]!.config)).toMatchObject({ federated: false, explicit_search_only: true, operator_note: 'keep-me' });
+
+    const plain = JSON.parse((await sourcesCommand(['unfederate', 'explicit-a', '--json'])).stdout);
+    expect(plain).toMatchObject({ id: 'explicit-a', federated: false, explicit_search_only: false });
+    const plainRows = await engine.executeRaw<{ config: unknown }>(`SELECT config FROM sources WHERE id = 'explicit-a'`);
+    expect(parseSourceConfig(plainRows[0]!.config)).toMatchObject({ federated: false, operator_note: 'keep-me' });
+    expect(parseSourceConfig(plainRows[0]!.config)).not.toHaveProperty('explicit_search_only');
+
+    const federatedReceipt = JSON.parse((await sourcesCommand(['federate', 'explicit-a', '--json'])).stdout);
+    expect(federatedReceipt).toMatchObject({ id: 'explicit-a', federated: true, explicit_search_only: false });
+    const federatedRows = await engine.executeRaw<{ config: unknown }>(`SELECT config FROM sources WHERE id = 'explicit-a'`);
+    expect(parseSourceConfig(federatedRows[0]!.config)).toMatchObject({ federated: true, operator_note: 'keep-me' });
+    expect(parseSourceConfig(federatedRows[0]!.config)).not.toHaveProperty('explicit_search_only');
   });
 });
 

@@ -25,6 +25,7 @@ import { PGLiteEngine } from '../../src/core/pglite-engine.ts';
 import { importFromContent } from '../../src/core/import-file.ts';
 import { configureGateway, resetGateway, __setEmbedTransportForTests } from '../../src/core/ai/gateway.ts';
 import { operationsByName, type OperationContext } from '../../src/core/operations.ts';
+import { localFederatedSourceIds } from '../../src/core/source-resolver.ts';
 import { parseOpArgs } from '../../src/cli/main.ts';
 import * as think from '../../src/core/think/index.ts';
 import { testBackends } from '../helpers/test-backends.ts';
@@ -120,9 +121,10 @@ for (const kind of testBackends()) {
       __setEmbedTransportForTests((async ({ values }: { values: string[] }) => ({ embeddings: values.map(vectorFor) })) as never);
       if (kind === 'postgres') ({ engine, close } = await isolatedPersistencePostgres(process.env.DATABASE_URL!));
       else { engine = new PGLiteEngine(); await engine.connect({ engine: 'pglite' } as never); await engine.initSchema(); close = () => engine.disconnect(); }
-      for (const id of ['source-a', 'source-b', 'source-c']) {
+      for (const id of ['source-a', 'source-b', 'source-c', 'reference-feed']) {
         await engine.executeRaw(`INSERT INTO sources (id, name) VALUES ($1, $1) ON CONFLICT (id) DO NOTHING`, [id]);
       }
+      await engine.executeRaw(`UPDATE sources SET config = '{"federated":true,"explicit_search_only":true}'::jsonb WHERE id = 'reference-feed'`);
       await engine.executeRaw(`INSERT INTO sources (id, name, archived) VALUES ('source-gone', 'source-gone', true) ON CONFLICT (id) DO NOTHING`);
       const pages: Array<[string, string, string]> = [
         ['source-a', 'notes/orchard-alpha', '# Zephyrblatt orchard\nZephyrblatt orchard harvest notes for the alpha team.'],
@@ -132,6 +134,8 @@ for (const kind of testBackends()) {
         ['source-a', 'companies/acme-example', '# Customer: Acme Example\nAcme Example renewal terms. Account code: ZORBIX.'],
         ['source-a', 'notes/zorbix-alpha', '# Amendment alpha\nZORBIX renewal amendment for the alpha team.'],
         ['source-b', 'notes/zorbix-bravo', `# Amendment\nZORBIX renewal amendment ${CANARY}.`],
+        ['default', 'notes/curated-default', '# Reference feed marker\nThe referencefeedmarker belongs in the default source.'],
+        ['reference-feed', 'notes/reference-feed', '# Reference feed marker\nThe referencefeedmarker belongs in the reference feed.'],
       ];
       for (const [sourceId, slug, body] of pages) await importFromContent(engine, slug, body, { sourceId });
       const fact = (text: string, sourceId: string) => engine.insertFact({ fact: text, kind: 'fact', entity_slug: 'zephyrblatt-orchard', source: 'notes', visibility: 'world', valid_from: new Date('2026-07-01T00:00:00Z') }, { source_id: sourceId });
@@ -154,6 +158,41 @@ for (const kind of testBackends()) {
     test('the CLI maps --source-ids to the array on both commands', () => {
       for (const op of ['search', 'query'] as const) {
         expect(parseOpArgs(operationsByName[op], ['zephyrblatt orchard', '--source-ids', 'source-a, source-b']).source_ids).toEqual(['source-a', 'source-b']);
+      }
+    });
+
+    test('an unmarked source follows federation while an explicit-only source stays out of implicit search', async () => {
+      await engine.executeRaw(`UPDATE sources SET config = '{"federated":true}'::jsonb WHERE id = 'source-b'`);
+      expect(await localFederatedSourceIds(engine, 'source-a', 'seed_default')).toContain('source-b');
+      await engine.executeRaw(`UPDATE sources SET config = '{"federated":false}'::jsonb WHERE id = 'source-b'`);
+      expect(await localFederatedSourceIds(engine, 'source-a', 'seed_default')).not.toContain('source-b');
+
+      const localFloor = await localFederatedSourceIds(engine, 'reference-feed', 'local_path');
+      expect(localFloor).toBeUndefined();
+      for (const op of ['search', 'query'] as const) {
+        const searchParams = op === 'search' ? { match: 'keyword' } : {};
+        const local = await run(op, { query: 'referencefeedmarker', ...searchParams }, {
+          sourceId: 'reference-feed', localSourceImplicit: true, localFederatedSourceIds: localFloor,
+        });
+        expect(local.rows.map(row => row.source_id)).toEqual(expect.arrayContaining(['default']));
+        expect(local.rows.map(row => row.source_id)).not.toContain('reference-feed');
+        expect(local.calls.every(call => !((call.opts?.sourceIds as string[] | undefined) ?? []).includes('reference-feed'))).toBe(true);
+
+        const remote = await run(op, { query: 'referencefeedmarker', ...searchParams }, {
+          remote: true,
+          auth: { ...GRANTED_A, allowedSources: ['default', 'reference-feed'] } as never,
+        });
+        expect(remote.rows.map(row => row.source_id)).toEqual(expect.arrayContaining(['default']));
+        expect(remote.rows.map(row => row.source_id)).not.toContain('reference-feed');
+        const named = await run(op, { query: 'referencefeedmarker', ...searchParams, source_id: 'reference-feed' }, {
+          remote: true,
+          auth: { ...GRANTED_A, allowedSources: ['default', 'reference-feed'] } as never,
+        });
+        expect(named.rows.map(row => `${row.source_id}:${row.slug}`)).toContain('reference-feed:notes/reference-feed');
+        const deliberateLocal = await run(op, { query: 'referencefeedmarker', ...searchParams }, {
+          sourceId: 'reference-feed', localSourceImplicit: false, localFederatedSourceIds: undefined,
+        });
+        expect(deliberateLocal.rows.map(row => `${row.source_id}:${row.slug}`)).toContain('reference-feed:notes/reference-feed');
       }
     });
 
@@ -197,6 +236,10 @@ for (const kind of testBackends()) {
             expect(slugs(out).sort()).toEqual(omitted);
             expect(out.notices.map(n => n.code)).not.toContain('empty_retrieval');
           }
+          const named = await run(op, { query: 'zephyrblatt orchard harvest', source_id: 'source-b', source_ids: [] });
+          expect(slugs(named)).toContain('notes/orchard-bravo');
+          expect(slugs(named)).not.toContain('notes/orchard-alpha');
+          expect(slugs(named)).not.toContain('notes/orchard-charlie');
         });
 
         test(`${op}: source_id intersects source_ids (disjoint pair searches nothing)`, async () => {

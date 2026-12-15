@@ -17,7 +17,7 @@
  *   gbrain sources attach <id>   — write .gbrain-source in CWD
  *   gbrain sources detach        — remove .gbrain-source from CWD
  *   gbrain sources federate <id>   — sources.config.federated = true
- *   gbrain sources unfederate <id> — sources.config.federated = false
+ *   gbrain sources unfederate <id> [explicit-only] — isolate from default search, optionally require an explicit source selection
  *   gbrain sources mirror-readonly|mirror-writable <id> — sources.config.mirror_read_only (#5409)
  *   gbrain sources refresh <id> — drained worktree-wide ff-only refresh on a managed brain (F0)
  *   gbrain sources git-reconcile [<id>...] — idempotent publish/fast-forward of every source checkout (sources-git-reconcile.ts)
@@ -1180,9 +1180,15 @@ function runDetach(): void {
 // ── Subcommand: federate / unfederate ───────────────────────
 
 async function runFederate(engine: BrainEngine, args: string[], value: boolean): Promise<void> {
-  const id = args.find(a => !a.startsWith('-')), json = args.includes('--json'), say = json ? console.error : console.log;
+  const positional = args.filter(a => !a.startsWith('-'));
+  const id = positional[0], mode = positional[1], json = args.includes('--json'), say = json ? console.error : console.log;
+  const explicitOnly = mode === 'explicit-only';
+  if ((mode !== undefined && (!explicitOnly || value)) || positional.length > (mode === undefined ? 1 : 2)) {
+    console.error(`Usage: gbrain sources ${value ? 'federate' : 'unfederate'} <id>${value ? '' : ' [explicit-only]'} [--json]`);
+    process.exit(2);
+  }
   if (!id) {
-    console.error(`Usage: gbrain sources ${value ? 'federate' : 'unfederate'} <id>`);
+    console.error(`Usage: gbrain sources ${value ? 'federate' : 'unfederate'} <id>${value ? '' : ' [explicit-only]'} [--json]`);
     process.exit(2);
   }
   const src = await fetchSource(engine, id);
@@ -1192,24 +1198,26 @@ async function runFederate(engine: BrainEngine, args: string[], value: boolean):
   }
   // GST-1113: the mark check and the config write hold the source row, so a concurrent --attest-sources mark commits
   // before (and federate refuses) or after (and sees federated, so it refuses), never between them.
-  const wasFederated = await engine.transaction(async tx => {
+  const { wasFederated, explicitSearchOnly } = await engine.transaction(async tx => {
     const [row] = await tx.executeRaw<{ config: unknown }>('SELECT config FROM sources WHERE id = $1 FOR UPDATE', [id]);
     if (value) await (await import('../core/access/attest-sources.ts')).assertNotScopeSource(tx, id);
     const config = parseConfig(row?.config ?? src.config), before = isFederated(config);
     config.federated = value;
+    if (explicitOnly) config.explicit_search_only = true;
+    else delete config.explicit_search_only;
     await tx.executeRaw(
       `UPDATE sources SET config = $1::text::jsonb WHERE id = $2`,
       [JSON.stringify(normalizeSourceConfig(config)), id],
     );
-    return before;
+    return { wasFederated: before, explicitSearchOnly: explicitOnly };
   });
-  say(`Source "${id}" is now ${value ? 'federated (appears in cross-source default search)' : 'isolated (only searched when explicitly named)'}.`);
+  say(`Source "${id}" is now ${value ? 'federated (appears in cross-source default search)' : explicitOnly ? 'explicit-only (omitted from default search and available when named)' : 'isolated (not included in cross-source default search)'}.`);
   if (value && !wasFederated) for (const line of await (await import('../core/grants/shared-exposure.ts')).federateReaderLines(engine, id)) say(line); // GST-2898
   const exposure = await import('../core/access/federation-exposure.ts');
   const exposed = await exposure.remotePagesFederationExposesOrWarn(engine, id, value && id !== 'default' && !wasFederated);
   if (exposed) console.error(exposure.pagesExposedLines(id, exposed).join('\n'));
   const keys = value ? [] : await (await import('./access-serves.ts')).keysStillReadingNotice(engine, id, say);
-  if (json) console.log(JSON.stringify({ id, federated: value, ...(exposed ? { pages_exposed: exposed } : {}), ...(keys.length ? { keys_still_reading: keys } : {}) }));
+  if (json) console.log(JSON.stringify({ id, federated: value, explicit_search_only: explicitSearchOnly, ...(exposed ? { pages_exposed: exposed } : {}), ...(keys.length ? { keys_still_reading: keys } : {}) }));
   // v0.40 D19: auto-submit embed-backfill when coverage < 100%. Federation
   // flip is a moment when the user explicitly opted into seeing this source
   // in default search; un-embedded chunks would hide content from the very
@@ -2059,7 +2067,7 @@ Subcommands:
                                     real render functions. No token/network/
                                     brain needed. See docs/guides/github-source.md.
   federate <id>                     Make source appear in cross-source default search.
-  unfederate <id>                   Isolate source from default search.
+  unfederate <id> [explicit-only]   Isolate from cross-source search; explicit-only also removes it from implicit searches when selected by local path.
   mirror-readonly <id> [--dry-run]  Read-only mirror (#5409): page and fact writes skip its checkout.
   mirror-writable <id> [--dry-run]  Undo mirror-readonly. --dry-run previews either and writes nothing.
   record-origin <id>... --remote|--local [--apply] [--json]

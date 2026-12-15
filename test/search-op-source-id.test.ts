@@ -39,6 +39,11 @@ async function slugsFor(ctx: OperationContext, params: Record<string, unknown>):
   return results.map((r) => r.slug);
 }
 
+async function identitiesFor(ctx: OperationContext, params: Record<string, unknown>): Promise<string[]> {
+  const results = (await search.handler(ctx, { query: 'zephyrblatt', ...params })) as Array<{ slug: string; source_id?: string }>;
+  return results.map((r) => `${r.source_id ?? 'default'}:${r.slug}`).sort();
+}
+
 beforeAll(async () => {
   engine = new PGLiteEngine();
   await engine.connect({});
@@ -46,12 +51,14 @@ beforeAll(async () => {
   await engine.executeRaw(
     `INSERT INTO sources (id, name) VALUES ('wiki', 'Wiki') ON CONFLICT (id) DO NOTHING`,
   );
+  await engine.executeRaw(`INSERT INTO sources (id, name, config) VALUES ('archive', 'Archive', '{"federated":false,"explicit_search_only":true}'::jsonb) ON CONFLICT (id) DO UPDATE SET config = EXCLUDED.config`);
   // The same distinctive token in both sources so scoping is observable.
   // putPage alone leaves content_chunks empty (chunking is the import/embed
   // lane's job), so seed chunks too — the keyword FTS arm reads them.
   for (const [slug, sourceId] of [
     ['notes/zeph-default', 'default'],
     ['notes/zeph-wiki', 'wiki'],
+    ['notes/zeph-default', 'archive'],
   ] as const) {
     await engine.putPage(slug, {
       type: 'note', title: `Zephyrblatt ${sourceId}`, compiled_truth: `the zephyrblatt lives in ${sourceId}`,
@@ -96,6 +103,71 @@ describe('search op — source_id param (#4398)', () => {
       } as OperationContext['auth'],
     });
     await expect(slugsFor(ctx, { source_id: 'wiki' })).rejects.toThrow(OperationError);
+  });
+
+  test('an implicit two-source grant omits explicit-only archive pages but explicit selectors still read them', async () => {
+    const granted = ctxOf({
+      remote: true,
+      auth: {
+        token: 'gbrain_at_test', clientId: 'gbrain_cl_test', scopes: ['read'],
+        allowedSources: ['default', 'archive'],
+      } as OperationContext['auth'],
+    });
+    expect(await identitiesFor(granted, {})).toEqual(['default:notes/zeph-default']);
+    expect(await identitiesFor(granted, { source_id: 'archive' })).toEqual(['archive:notes/zeph-default']);
+    expect(await identitiesFor(granted, { source_ids: ['archive'] })).toEqual(['archive:notes/zeph-default']);
+    expect(await identitiesFor(granted, { source_id: '__all__' })).toEqual([
+      'archive:notes/zeph-default', 'default:notes/zeph-default',
+    ]);
+  });
+
+  test('an archive-only grant is empty implicitly, while a deliberate local anchor remains explicit', async () => {
+    const archiveGrant = ctxOf({
+      remote: true,
+      auth: {
+        token: 'gbrain_at_test', clientId: 'gbrain_cl_test', scopes: ['read'],
+        allowedSources: ['archive'],
+      } as OperationContext['auth'],
+    });
+    expect(await identitiesFor(archiveGrant, {})).toEqual([]);
+
+    const cwdRouted = ctxOf({ sourceId: 'archive', localSourceImplicit: true, localFederatedSourceIds: undefined });
+    expect(await identitiesFor(cwdRouted, {})).toEqual(['default:notes/zeph-default']);
+    const deliberate = ctxOf({ sourceId: 'archive', localSourceImplicit: false, localFederatedSourceIds: undefined });
+    expect(await identitiesFor(deliberate, {})).toEqual(['archive:notes/zeph-default']);
+    const stdioBinding = ctxOf({
+      sourceId: 'archive',
+      localFederatedSourceIds: undefined,
+      explicitReadBinding: { sourceId: 'archive', via: 'GBRAIN_SOURCE', sourceIds: ['archive'], optedOut: ['archive'] },
+    });
+    expect(await identitiesFor(stdioBinding, {})).toEqual(['archive:notes/zeph-default']);
+  });
+
+  test('an explicit-only remote scalar anchor has an empty implicit search scope', async () => {
+    const remoteAnchor = ctxOf({ remote: true, sourceId: 'archive', localFederatedSourceIds: undefined });
+    expect(await identitiesFor(remoteAnchor, {})).toEqual([]);
+  });
+
+  test('out-of-grant archive and nonexistent ids have the same refusal envelope', async () => {
+    const ctx = ctxOf({
+      remote: true,
+      auth: {
+        token: 'gbrain_at_test', clientId: 'gbrain_cl_test', scopes: ['read'],
+        allowedSources: ['default'],
+      } as OperationContext['auth'],
+    });
+    async function refusal(source_id: string): Promise<{ code?: string; message: string }> {
+      try {
+        await identitiesFor(ctx, { source_id });
+      } catch (error) {
+        return { code: (error as { code?: string }).code, message: (error as Error).message };
+      }
+      throw new Error('expected a permission refusal');
+    }
+    const archive = await refusal('archive');
+    expect(archive).toEqual(await refusal('nonexistent'));
+    expect(JSON.stringify(archive)).not.toContain('Archive');
+    expect(JSON.stringify(archive)).not.toContain('zeph-default');
   });
 
   test('keyword-only opt-out path honors source_id too', async () => {
