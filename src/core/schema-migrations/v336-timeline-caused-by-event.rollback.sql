@@ -1,3 +1,16 @@
+-- Run as an explicit rollback, with writers stopped. The table lock protects
+-- the data check and subsequent function/column changes as one unit.
+DO $rollback$
+BEGIN
+  LOCK TABLE timeline_entries IN ACCESS EXCLUSIVE MODE;
+
+  IF EXISTS (
+    SELECT 1 FROM timeline_entries
+    WHERE caused_by_event IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'Cannot roll back v336: timeline_entries.caused_by_event contains data';
+  END IF;
+
 CREATE OR REPLACE FUNCTION gbrain_stamp_write_attribution() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
 DECLARE req uuid; principal_kind text; principal_id text; changed boolean;
 BEGIN
@@ -37,4 +50,6 @@ BEGIN
   END IF;
   RETURN NEW;
 END $fn$;
-ALTER TABLE timeline_entries DROP COLUMN IF EXISTS caused_by_event;
+  ALTER TABLE timeline_entries DROP COLUMN IF EXISTS caused_by_event;
+END
+$rollback$;

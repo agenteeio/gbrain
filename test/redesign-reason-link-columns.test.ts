@@ -85,6 +85,18 @@ async function catalogColumns(engine: PGLiteEngine) {
     ORDER BY table_name, ordinal_position`);
 }
 
+async function attributionFunctionBody(engine: PGLiteEngine): Promise<string> {
+  const [row] = await engine.executeRaw<{ body: string }>(`
+    SELECT p.prosrc AS body
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = current_schema()
+      AND p.proname = 'gbrain_stamp_write_attribution'
+      AND p.pronargs = 0`);
+  if (!row) throw new Error('v336_attribution_function_missing');
+  return row.body;
+}
+
 async function insertPage(engine: PGLiteEngine, slug: string): Promise<number> {
   const [row] = await engine.executeRaw<{ id: number }>(`INSERT INTO pages
     (source_id, slug, type, title, compiled_truth, frontmatter, created_at, updated_at)
@@ -316,7 +328,7 @@ describe('redesign reason-link columns v335/v336', () => {
       });
       expect(causeColumn?.ordinal_position).toBe(Math.max(...timelineColumnPositions.map((row) => row.ordinal_position)));
 
-      await expect(engine.transaction(async (tx) => {
+      await engine.transaction(async (tx) => {
         await tx.executeRaw('UPDATE timeline_entries SET caused_by_event=$1 WHERE id=$2', [decisionPageId, timelineId]);
         const [linked] = await tx.executeRaw<{
           caused_by_event: number;
@@ -335,8 +347,21 @@ describe('redesign reason-link columns v335/v336', () => {
           reason_page_id: decisionPageId,
           projected_page_id: projectionPageId,
         });
-        throw new Error('rollback_reason_link_probe');
-      })).rejects.toThrow('rollback_reason_link_probe');
+      });
+
+      const v336AttributionFunction = await attributionFunctionBody(engine);
+      const rollbackRefusal = await rawDb(engine).exec(causedByEventRollbackSql).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(rollbackRefusal).toBeInstanceOf(Error);
+      expect((rollbackRefusal as Error).message)
+        .toBe('Cannot roll back v336: timeline_entries.caused_by_event contains data');
+      expect(await engine.executeRaw(
+        'SELECT caused_by_event, event_page_id FROM timeline_entries WHERE id=$1',
+        [timelineId],
+      )).toEqual([{ caused_by_event: decisionPageId, event_page_id: projectionPageId }]);
+      expect(await attributionFunctionBody(engine)).toBe(v336AttributionFunction);
 
       const beforeRollbackColumns = await catalogColumns(engine);
       const rowsBeforeRollback = await engine.executeRaw(
@@ -344,6 +369,11 @@ describe('redesign reason-link columns v335/v336', () => {
         [timelineId],
       );
       expect(rowsBeforeRollback).toEqual(beforeRows);
+
+      await engine.executeRaw('UPDATE timeline_entries SET caused_by_event=NULL WHERE id=$1', [timelineId]);
+      expect(await engine.executeRaw<{ count: number }>(
+        'SELECT count(*)::int AS count FROM timeline_entries WHERE caused_by_event IS NOT NULL',
+      )).toEqual([{ count: 0 }]);
       await rawDb(engine).exec(causedByEventRollbackSql);
 
       expect(await causedByEventColumn(engine)).toEqual([]);

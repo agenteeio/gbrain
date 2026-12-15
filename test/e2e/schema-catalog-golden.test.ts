@@ -248,7 +248,7 @@ describe.skipIf(skip)('Postgres catalog goldens (E4, E2E)', () => {
           timeline: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM timeline_entries'))[0]?.count),
         };
 
-        await expect(engine.transaction(async (tx) => {
+        await engine.transaction(async (tx) => {
           await tx.executeRaw('UPDATE timeline_entries SET caused_by_event=$1 WHERE id=$2', [decisionPageId, timelineId]);
           const [linked] = await tx.executeRaw<{
             caused_by_event: number;
@@ -267,13 +267,56 @@ describe.skipIf(skip)('Postgres catalog goldens (E4, E2E)', () => {
             reason_page_id: decisionPageId,
             projected_page_id: projectionPageId,
           });
-          throw new Error('rollback_reason_link_probe');
-        })).rejects.toThrow('rollback_reason_link_probe');
+        });
 
-        expect(await engine.executeRaw('SELECT caused_by_event FROM timeline_entries WHERE id=$1', [timelineId]))
-          .toEqual([{ caused_by_event: null }]);
+        const [v336AttributionFunction] = await engine.executeRaw<{ body: string }>(
+          `SELECT p.prosrc AS body
+             FROM pg_proc p
+             JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public'
+              AND p.proname = 'gbrain_stamp_write_attribution'
+              AND p.pronargs = 0`,
+        );
+        if (!v336AttributionFunction) throw new Error('v336_attribution_function_missing');
 
         const beforeCatalog = await snapshotCatalog(postgresCatalogQuery(engine.sql));
+        const rollbackRefusal = await engine.executeRaw(V336_ROLLBACK_SQL).then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        expect(rollbackRefusal).toBeInstanceOf(Error);
+        expect((rollbackRefusal as Error).message)
+          .toBe('Cannot roll back v336: timeline_entries.caused_by_event contains data');
+        expect(await engine.executeRaw(
+          `SELECT entry.caused_by_event, entry.event_page_id,
+                  reason_page.id AS reason_page_id, projection_page.id AS projected_page_id
+             FROM timeline_entries entry
+             JOIN pages reason_page ON reason_page.id = entry.caused_by_event
+             JOIN pages projection_page ON projection_page.id = entry.event_page_id
+            WHERE entry.id = $1`, [timelineId],
+        )).toEqual([{
+          caused_by_event: decisionPageId,
+          event_page_id: projectionPageId,
+          reason_page_id: decisionPageId,
+          projected_page_id: projectionPageId,
+        }]);
+        const [functionAfterRefusal] = await engine.executeRaw<{ body: string }>(
+          `SELECT p.prosrc AS body
+             FROM pg_proc p
+             JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public'
+              AND p.proname = 'gbrain_stamp_write_attribution'
+              AND p.pronargs = 0`,
+        );
+        expect(functionAfterRefusal?.body).toBe(v336AttributionFunction.body);
+        const afterRefusalCatalog = await snapshotCatalog(postgresCatalogQuery(engine.sql));
+        expect(diffCatalogSnapshots(beforeCatalog, afterRefusalCatalog, { compareOrdinals: true })).toEqual([]);
+
+        await engine.executeRaw('UPDATE timeline_entries SET caused_by_event=NULL WHERE id=$1', [timelineId]);
+        expect(await engine.executeRaw<{ count: number }>(
+          'SELECT count(*)::int AS count FROM timeline_entries WHERE caused_by_event IS NOT NULL',
+        )).toEqual([{ count: 0 }]);
+
         await engine.executeRaw(V336_ROLLBACK_SQL);
         const afterCatalog = await snapshotCatalog(postgresCatalogQuery(engine.sql));
         const diff = diffCatalogSnapshots(beforeCatalog, afterCatalog, { compareOrdinals: true });
