@@ -4832,7 +4832,8 @@
           "15 last_written_at timestamp with time zone/timestamptz NULL",
           "16 trust_tier text/text NOT NULL DEFAULT 'unknown'::text",
           "17 write_origin jsonb/jsonb NULL",
-          "18 source_page_id integer/int4 NULL"
+          "18 source_page_id integer/int4 NULL",
+          "19 caused_by_event integer/int4 NULL"
         ],
         "flags": "relkind=r rls=false force_rls=false"
       },

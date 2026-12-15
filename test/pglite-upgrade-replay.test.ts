@@ -20,14 +20,11 @@
  *     copy of catalog/pglite-engine-init-default at pin time), ordinals
  *     included (T-G13);
  *   - the upgrade boot succeeds and its catalog is pinned as its own golden
- *     (pglite-upgrade-replay/catalog-after-boot). MASTER FINDING: it is NOT
- *     byte-identical to a fresh install. `initSchema()` replays the schema
- *     blob's `CREATE OR REPLACE FUNCTION` bodies on every boot, and on a fresh
- *     install later migrations had re-created three trigger functions from
- *     differently indented template literals, so an existing brain's
- *     `prosrc` differs from a fresh brain's in whitespace only. The test pins
- *     that exact function list and proves the bodies are whitespace-equivalent;
- *     every other catalog object must match the live fresh install;
+ *     (pglite-upgrade-replay/catalog-after-boot). Fresh DDL puts v336's column
+ *     before migration-added timeline columns, while replay appends it. The
+ *     test compares timeline columns by name and definition and keeps the old
+ *     columns' order; every other catalog object must match the live fresh
+ *     install except the pinned function-whitespace drift below;
  *   - corpus row counts and fingerprint match the manifest at every phase;
  *   - the repeat boot after a restart is a no-op: no migrations applied,
  *     schema version and catalog unchanged, OIDs of tables, indexes,
@@ -162,6 +159,39 @@ function assertSameCatalog(label: string, expected: CatalogSnapshot, actual: Cat
   expect(diff).toEqual([]);
 }
 
+function timelineColumns(snapshot: CatalogSnapshot) {
+  const table = snapshot.tables.find((candidate) => candidate.name === 'timeline_entries');
+  if (!table) throw new Error('timeline_entries_missing_from_catalog');
+  return table.columns;
+}
+
+function assertTimelineColumnsMatchByNameAndDefinition(fresh: CatalogSnapshot, upgraded: CatalogSnapshot): void {
+  const freshColumns = timelineColumns(fresh);
+  const upgradedColumns = timelineColumns(upgraded);
+  const definition = (columns: typeof freshColumns) => columns
+    .map(({ ordinal: _ordinal, ...column }) => column)
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  expect(definition(upgradedColumns)).toEqual(definition(freshColumns));
+  expect(upgradedColumns.filter((column) => column.name !== 'caused_by_event').map((column) => column.name))
+    .toEqual(freshColumns.filter((column) => column.name !== 'caused_by_event').map((column) => column.name));
+
+  const freshCause = freshColumns.find((column) => column.name === 'caused_by_event');
+  const upgradedCause = upgradedColumns.find((column) => column.name === 'caused_by_event');
+  const freshCreatedAt = freshColumns.find((column) => column.name === 'created_at');
+  if (!freshCause || !upgradedCause || !freshCreatedAt) throw new Error('timeline_caused_by_event_catalog_column_missing');
+  expect(freshCause).toMatchObject({ dataType: 'integer', udtName: 'int4', isNullable: true, columnDefault: null });
+  expect(freshCause.ordinal).toBe(freshCreatedAt.ordinal + 1);
+  expect(upgradedCause.ordinal).toBe(Math.max(...upgradedColumns.map((column) => column.ordinal)));
+}
+
+async function expectNoTimelineCauseLinks(): Promise<void> {
+  const [row] = await engine.executeRaw<{ count: number }>(
+    'SELECT count(*)::int AS count FROM timeline_entries WHERE caused_by_event IS NOT NULL',
+  );
+  expect(row?.count).toBe(0);
+}
+
 beforeAll(async () => {
   manifest = JSON.parse(readFileSync(UPGRADE_FIXTURE_MANIFEST, 'utf8'));
   workDir = mkdtempSync(join(tmpdir(), 'gbrain-upgrade-replay-'));
@@ -200,17 +230,28 @@ describe('PGLite upgrade replay (EO3)', () => {
     expect(describeCatalogGoldenDrift('pglite-upgrade-replay/catalog-before-boot', requirePhase('beforeBoot').catalog)).toBe('');
   });
 
-  test('upgrade boot succeeds; its catalog is pinned and differs from a fresh install only by function whitespace', async () => {
+  test('upgrade boot adds a NULL cause link and matches fresh timeline definitions', async () => {
     const first = requirePhase('firstBoot');
-    expect(first.version).toBe(LATEST_VERSION);
+    expect(LATEST_VERSION).toBe(336);
+    expect(first.version).toBe(336);
+    await expectNoTimelineCauseLinks();
     expectCatalogGolden('pglite-upgrade-replay/catalog-after-boot', first.catalog);
 
     const fresh = await withCatalogConfig(CATALOG_CONFIGS[0], capturePgliteFreshInstall);
     const diff = diffCatalogSnapshots(fresh.catalog, first.catalog, { compareOrdinals: true });
-    const unexplained = diff.filter((d) => !(d.section === 'functions' && d.kind === 'changed'));
+    const timelineOrdinalDiffs = diff.filter((d) => d.section === 'tables' && d.key.startsWith('timeline_entries.'));
+    expect(timelineOrdinalDiffs.every((d) => d.kind === 'changed')).toBe(true);
+    expect(timelineOrdinalDiffs.map((d) => d.key)).toContain('timeline_entries.caused_by_event');
+    assertTimelineColumnsMatchByNameAndDefinition(fresh.catalog, first.catalog);
+
+    const functionDiffs = diff.filter((d) => d.section === 'functions' && d.kind === 'changed');
+    const unexplained = diff.filter((d) =>
+      !(d.section === 'functions' && d.kind === 'changed')
+      && !(d.section === 'tables' && d.key.startsWith('timeline_entries.')),
+    );
     if (unexplained.length > 0) throw new Error(`upgraded brain differs from a fresh install:\n${formatCatalogDiffForFailure(unexplained)}`);
-    expect(diff.map((d) => d.key)).toEqual(WHITESPACE_ONLY_FUNCTION_DRIFT);
-    for (const d of diff) {
+    expect(functionDiffs.map((d) => d.key)).toEqual(WHITESPACE_ONLY_FUNCTION_DRIFT);
+    for (const d of functionDiffs) {
       const { bodySha256: _a, ...freshRest } = d.expected as Record<string, unknown>;
       const { bodySha256: _b, ...upgradedRest } = d.actual as Record<string, unknown>;
       expect(upgradedRest).toEqual(freshRest);
@@ -224,9 +265,10 @@ describe('PGLite upgrade replay (EO3)', () => {
     }
   });
 
-  test('repeat boot after restart is a no-op', () => {
+  test('repeat boot after restart is a no-op', async () => {
     const first = requirePhase('firstBoot');
     const repeat = requirePhase('repeatBoot');
+    await expectNoTimelineCauseLinks();
     expect(repeat.stderr).not.toContain('migration(s) applied');
     expect(repeat.version).toBe(first.version);
     assertSameCatalog('repeat boot changed the catalog', first.catalog, repeat.catalog);

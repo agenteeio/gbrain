@@ -35,8 +35,11 @@
 
 import { describe, test, expect } from 'bun:test';
 import postgres from '#postgres';
+import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import { PostgresEngine } from '../../src/core/postgres-engine.ts';
+import { MIGRATIONS } from '../../src/core/migrate.ts';
 import * as db from '../../src/core/db.ts';
 import { assertSafeE2eDatabaseUrl } from '../helpers/db-guard.ts';
 import { expectNormalizerStable } from '../helpers/golden.ts';
@@ -61,6 +64,7 @@ import {
 } from '../helpers/schema-diff.ts';
 
 const DATABASE_URL = process.env.DATABASE_URL;
+const V336_ROLLBACK_SQL = readFileSync(resolve(import.meta.dir, '../../src/core/schema-migrations/v336-timeline-caused-by-event.rollback.sql'), 'utf8');
 const skip = !DATABASE_URL;
 const POOLED_URL = process.env.GBRAIN_PGBOUNCER_URL;
 const POOLED_DIRECT_URL = process.env.GBRAIN_PGBOUNCER_DIRECT_URL;
@@ -103,7 +107,11 @@ async function captureEngineInit(adminUrl = DATABASE_URL!, connectUrl = DATABASE
     try {
       await engine.connect({ database_url: withDatabase(connectUrl, name), poolSize: 2 });
       await engine.initSchema();
-      return await snapshotCatalog(postgresCatalogQuery(engine.sql));
+      const version = await engine.getConfig('version');
+      if (version !== '336') throw new Error(`engine_init_schema_version_expected_336_received_${version}`);
+      const snapshot = await snapshotCatalog(postgresCatalogQuery(engine.sql));
+      assertCausedByEventColumn(snapshot);
+      return snapshot;
     } finally {
       await engine.disconnect();
     }
@@ -115,7 +123,11 @@ async function captureDbInitSchema(): Promise<CatalogSnapshot> {
     await db.connect({ database_url: withDatabase(DATABASE_URL!, name) });
     try {
       await db.initSchema();
-      return await snapshotCatalog(postgresCatalogQuery(db.getConnection()));
+      const [version] = await db.getConnection().unsafe<{ value: string }[]>("SELECT value FROM config WHERE key = 'version'");
+      if (version?.value !== '1') throw new Error(`raw_schema_init_version_expected_1_received_${version?.value}`);
+      const snapshot = await snapshotCatalog(postgresCatalogQuery(db.getConnection()));
+      assertCausedByEventColumn(snapshot);
+      return snapshot;
     } finally {
       await db.disconnect();
     }
@@ -130,6 +142,19 @@ function assertSameCatalog(label: string, expected: CatalogSnapshot, actual: Cat
   const diff = diffCatalogSnapshots(expected, actual, { compareOrdinals: true });
   if (diff.length > 0) throw new Error(`${label}:\n${formatCatalogDiffForFailure(diff)}`);
   expect(diff).toEqual([]);
+}
+
+function assertCausedByEventColumn(snapshot: CatalogSnapshot): void {
+  const column = snapshot.tables
+    .find((table) => table.name === 'timeline_entries')
+    ?.columns.find((candidate) => candidate.name === 'caused_by_event');
+  expect(column).toMatchObject({
+    name: 'caused_by_event',
+    dataType: 'integer',
+    udtName: 'int4',
+    isNullable: true,
+    columnDefault: null,
+  });
 }
 
 /** Column view of a catalog in the shape the existing name-based drift gate diffs. */
@@ -163,6 +188,117 @@ describe.skipIf(skip)('Postgres catalog goldens (E4, E2E)', () => {
     const snap = await captureStable(CATALOG_CONFIGS[0], captureDbInitSchema);
     captured.set('db:default', snap);
     expectCatalogGolden('catalog/postgres-db-initschema', snap);
+  }, CAPTURE_TIMEOUT);
+
+  test('caused_by_event is nullable integer/int4 with no default in every init configuration', () => {
+    for (const config of CATALOG_CONFIGS) assertCausedByEventColumn(requireCaptured(`engine:${config.name}`));
+    assertCausedByEventColumn(requireCaptured('db:default'));
+  });
+
+  test('v336 rollback removes only its column from a disposable upgraded database and preserves rows', async () => {
+    await withFreshDatabase(DATABASE_URL!, async (name) => {
+      const engine = new PostgresEngine();
+      try {
+        await engine.connect({ database_url: withDatabase(DATABASE_URL!, name), poolSize: 2 });
+        await engine.initSchema();
+        if (await engine.getConfig('version') !== '336') throw new Error('rollback_fixture_did_not_reach_v336');
+
+        const causeMigration = MIGRATIONS.find((migration) => migration.version === 336);
+        if (!causeMigration?.sql) throw new Error('v336_migration_sql_missing');
+        await engine.executeRaw('ALTER TABLE timeline_entries DROP COLUMN caused_by_event');
+        await engine.executeRaw(causeMigration.sql);
+
+        const ownerSlug = `clients/v336-owner-${randomUUID()}`;
+        const decisionSlug = `decisions/v336-cause-${randomUUID()}`;
+        const projectionSlug = `events/v336-projection-${randomUUID()}`;
+        const insertPage = async (slug: string) => {
+          const [row] = await engine.executeRaw<{ id: number }>(`INSERT INTO pages
+            (source_id, slug, type, title, compiled_truth, frontmatter, created_at, updated_at)
+            VALUES ('default', $1, 'client', $1, 'Rollback fixture', '{"visibility":"world"}'::jsonb,
+              '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')
+            RETURNING id`, [slug]);
+          if (!row) throw new Error(`rollback_fixture_page_insert_failed:${slug}`);
+          return Number(row.id);
+        };
+        const ownerPageId = await insertPage(ownerSlug);
+        const decisionPageId = await insertPage(decisionSlug);
+        const projectionPageId = await insertPage(projectionSlug);
+        const [timeline] = await engine.executeRaw<{ id: number }>(`INSERT INTO timeline_entries
+          (page_id, date, source, summary, detail, event_page_id)
+          VALUES ($1, '2025-02-01', 'fixture', 'Rollback preserves projection', '', $2)
+          RETURNING id`, [ownerPageId, projectionPageId]);
+        if (!timeline) throw new Error('rollback_fixture_timeline_insert_failed');
+        const timelineId = Number(timeline.id);
+        expect(decisionPageId).not.toBe(projectionPageId);
+        expect(decisionPageId).not.toBe(timelineId);
+
+        const beforeRow = await engine.executeRaw(
+          'SELECT id, page_id, date, source, summary, detail, event_page_id FROM timeline_entries WHERE id=$1',
+          [timelineId],
+        );
+        const beforeCounts = {
+          pages: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM pages'))[0]?.count),
+          timeline: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM timeline_entries'))[0]?.count),
+        };
+
+        await expect(engine.transaction(async (tx) => {
+          await tx.executeRaw('UPDATE timeline_entries SET caused_by_event=$1 WHERE id=$2', [decisionPageId, timelineId]);
+          const [linked] = await tx.executeRaw<{
+            caused_by_event: number;
+            event_page_id: number;
+            reason_page_id: number;
+            projected_page_id: number;
+          }>(`SELECT entry.caused_by_event, entry.event_page_id,
+                reason_page.id AS reason_page_id, projection_page.id AS projected_page_id
+              FROM timeline_entries entry
+              JOIN pages reason_page ON reason_page.id = entry.caused_by_event
+              JOIN pages projection_page ON projection_page.id = entry.event_page_id
+              WHERE entry.id = $1`, [timelineId]);
+          expect(linked).toEqual({
+            caused_by_event: decisionPageId,
+            event_page_id: projectionPageId,
+            reason_page_id: decisionPageId,
+            projected_page_id: projectionPageId,
+          });
+          throw new Error('rollback_reason_link_probe');
+        })).rejects.toThrow('rollback_reason_link_probe');
+
+        expect(await engine.executeRaw('SELECT caused_by_event FROM timeline_entries WHERE id=$1', [timelineId]))
+          .toEqual([{ caused_by_event: null }]);
+
+        const beforeCatalog = await snapshotCatalog(postgresCatalogQuery(engine.sql));
+        await engine.executeRaw(V336_ROLLBACK_SQL);
+        const afterCatalog = await snapshotCatalog(postgresCatalogQuery(engine.sql));
+        const diff = diffCatalogSnapshots(beforeCatalog, afterCatalog, { compareOrdinals: true });
+        expect(diff.map(({ section, key, kind }) => `${section}:${key}:${kind}`)).toEqual([
+          'tables:timeline_entries.caused_by_event:missing_in_actual',
+        ]);
+
+        expect(await engine.getConfig('version')).toBe('336');
+        expect(await engine.executeRaw(
+          `SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default
+             FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND ((table_name = 'facts' AND column_name = 'caused_by_event')
+                OR (table_name = 'timeline_entries' AND column_name IN ('source_page_id', 'event_page_id')))
+            ORDER BY table_name, ordinal_position`,
+        )).toEqual([
+          { table_name: 'facts', column_name: 'caused_by_event', data_type: 'integer', udt_name: 'int4', is_nullable: 'YES', column_default: null },
+          { table_name: 'timeline_entries', column_name: 'event_page_id', data_type: 'integer', udt_name: 'int4', is_nullable: 'YES', column_default: null },
+          { table_name: 'timeline_entries', column_name: 'source_page_id', data_type: 'integer', udt_name: 'int4', is_nullable: 'YES', column_default: null },
+        ]);
+        expect(await engine.executeRaw(
+          'SELECT id, page_id, date, source, summary, detail, event_page_id FROM timeline_entries WHERE id=$1',
+          [timelineId],
+        )).toEqual(beforeRow);
+        expect({
+          pages: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM pages'))[0]?.count),
+          timeline: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM timeline_entries'))[0]?.count),
+        }).toEqual(beforeCounts);
+      } finally {
+        await engine.disconnect();
+      }
+    });
   }, CAPTURE_TIMEOUT);
 
   test('db.initSchema() ignores embedding dims and FTS language (config-independent on master)', async () => {

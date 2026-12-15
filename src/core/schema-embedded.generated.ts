@@ -661,7 +661,9 @@ CREATE TABLE IF NOT EXISTS timeline_entries (
   -- keys dedup on (event_page_id, date) so re-extraction with a changed summary
   -- updates the row instead of double-inserting.
   event_page_id INTEGER REFERENCES pages(id) ON DELETE CASCADE,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- Page id of the decision or incident behind this timeline entry.
+  caused_by_event INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_timeline_page ON timeline_entries(page_id);
