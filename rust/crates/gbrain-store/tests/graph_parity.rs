@@ -28,9 +28,10 @@ use serde_json::{Map, Value, json};
 const FIXTURE: &str = include_str!("fixtures/graph-parity.json");
 const UNDEF: &str = "$undef";
 
-/// Columns PGLite's `getTimeline` returns beyond `TimelineEntry` (the write-provenance and
-/// trust columns of `timeline_entries`). They are null or `"unknown"` for every row the
-/// typed writes make; Rust does not emit them (README "Divergences").
+/// PGLite-only write-provenance and trust columns that `getTimeline` returns beyond
+/// `TimelineEntry`. They are null or `"unknown"` for every row the typed writes make; Rust
+/// does not emit them (README "Divergences"). `caused_by_event` is modeled by `TimelineRecord`
+/// and stays in the parity comparison.
 const PGLITE_ONLY_TIMELINE_KEYS: &[&str] = &[
     "write_request_id",
     "write_principal_kind",

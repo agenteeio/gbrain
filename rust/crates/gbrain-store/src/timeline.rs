@@ -39,6 +39,9 @@ pub(crate) struct TimelineRecord {
     /// Nullable `INTEGER` provenance column; older records have no value.
     #[serde(default)]
     pub source_page_id: Option<u64>,
+    /// Nullable INTEGER provenance column added by schema v336; older records have no value.
+    #[serde(default)]
+    pub caused_by_event: Option<u64>,
     pub created_at_us: i64,
 }
 
@@ -59,6 +62,7 @@ impl TimelineRecord {
             "detail": self.detail,
             "event_page_id": self.event_page_id,
             "source_page_id": self.source_page_id,
+            "caused_by_event": self.caused_by_event,
             "created_at": iso(self.created_at_us),
         })
     }
@@ -343,6 +347,7 @@ impl Store {
                     detail: clean(entry.detail.as_deref().unwrap_or("")),
                     event_page_id: None,
                     source_page_id: None,
+                    caused_by_event: None,
                     created_at_us: self.env.now_micros(),
                 },
             )
@@ -395,6 +400,7 @@ impl Store {
                     detail: clean(entry.detail.as_deref().unwrap_or("")),
                     event_page_id: None,
                     source_page_id: None,
+                    caused_by_event: None,
                     created_at_us: now,
                 };
                 if insert_entry(tx, record)? {
@@ -504,6 +510,7 @@ mod tests {
             detail: String::new(),
             event_page_id: None,
             source_page_id: None,
+            caused_by_event: None,
             created_at_us: at,
         }
     }
@@ -515,6 +522,26 @@ mod tests {
 
         record.source_page_id = Some(17);
         assert_eq!(record.to_json()["source_page_id"], json!(17));
+    }
+
+    #[test]
+    fn timeline_caused_by_event_is_nullable_and_legacy_records_default_to_none() {
+        let mut record = entry(1, 2, "2026-01-02", "summary", 10);
+        assert_eq!(record.to_json()["caused_by_event"], json!(null));
+        let null_round_trip: TimelineRecord =
+            serde_json::from_value(serde_json::to_value(&record).unwrap()).unwrap();
+        assert_eq!(null_round_trip.caused_by_event, None);
+
+        record.caused_by_event = Some(17);
+        assert_eq!(record.to_json()["caused_by_event"], json!(17));
+        let number_round_trip: TimelineRecord =
+            serde_json::from_value(serde_json::to_value(&record).unwrap()).unwrap();
+        assert_eq!(number_round_trip.caused_by_event, Some(17));
+
+        let mut legacy = serde_json::to_value(record).unwrap();
+        legacy.as_object_mut().unwrap().remove("caused_by_event");
+        let old_record: TimelineRecord = serde_json::from_value(legacy).unwrap();
+        assert_eq!(old_record.caused_by_event, None);
     }
 
     fn entries(store: &Store, slug: &str) -> Vec<Value> {
