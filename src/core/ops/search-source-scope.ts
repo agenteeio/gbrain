@@ -57,6 +57,12 @@ export async function requestSourceScope(ctx: OperationContext, sourceIdParam: s
   // for every other operation.
   if (sourceIdParam === undefined && sourceIds?.length === 0) {
     await assertExplicitSourceLive(ctx, sourceIdParam);
+    // The local CLI resolves --source / GBRAIN_SOURCE into ctx.sourceId, not
+    // source_id. sourceScopeOpts maps its trusted __all__ sentinel to {}, so
+    // keep that deliberate whole-brain selection from being mistaken for an
+    // implicit search and narrowed around explicit-only sources. Remote
+    // callers still flow through the grant-aware implicit filter below.
+    if (ctx.remote === false && ctx.sourceId === ALL_SOURCES) return scope;
     return narrowImplicitSearchScope(ctx.engine, scope, {
       remote: ctx.remote,
       localSourceImplicit: ctx.localSourceImplicit,

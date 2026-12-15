@@ -45,9 +45,14 @@ if (process.env.DATABASE_URL) {
         child.kill('SIGTERM');
       });
     };
-    const runCli = async (args: string[], cwd = neutralPath): Promise<string> => {
+    const runCli = async (args: string[], cwd = neutralPath, envOverrides: Record<string, string | undefined> = {}): Promise<string> => {
+      const childEnv = { ...env! };
+      for (const [key, value] of Object.entries(envOverrides)) {
+        if (value === undefined) delete childEnv[key];
+        else childEnv[key] = value;
+      }
       const child = Bun.spawn(['bun', '--no-env-file', 'run', join(process.cwd(), 'src/cli.ts'), ...args], {
-        cwd, env: env!, stdout: 'pipe', stderr: 'pipe',
+        cwd, env: childEnv, stdout: 'pipe', stderr: 'pipe',
       });
       const [stdout, stderr, exitCode] = await Promise.all([
         new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
@@ -174,6 +179,20 @@ if (process.env.DATABASE_URL) {
       expect(sourceRows(archiveCwdRows)).toEqual(sourceRows(neutralRows));
       const namedArchiveRows = JSON.parse(await runCli(['search', 'marigoldledger', '--match', 'keyword', '--source', 'archive', '--limit', '20', '--json']));
       expect(sourceRows(namedArchiveRows)).toEqual(['archive:notes/item-1', 'archive:notes/item-2', 'archive:notes/item-3']);
+
+      const allSourceRows = [
+        'archive:notes/item-1', 'archive:notes/item-2', 'archive:notes/item-3',
+        'default:notes/item-1', 'default:notes/item-2', 'default:notes/item-3',
+      ];
+      for (const op of ['search', 'query'] as const) {
+        const args = op === 'search'
+          ? ['search', 'marigoldledger', '--match', 'keyword', '--limit', '20', '--json']
+          : ['query', 'marigoldledger', '--autocut=false', '--limit', '20', '--json'];
+        const byFlag = JSON.parse(await runCli([...args, '--source', '__all__'])) as Array<{ source_id?: string; slug: string }>;
+        expect(sourceRows(byFlag), `${op} --source __all__ returns both rows for all three duplicate slugs`).toEqual(allSourceRows);
+        const byEnvironment = JSON.parse(await runCli(args, neutralPath, { GBRAIN_SOURCE: '__all__' })) as Array<{ source_id?: string; slug: string }>;
+        expect(sourceRows(byEnvironment), `${op} with GBRAIN_SOURCE=__all__ returns both rows for all three duplicate slugs`).toEqual(allSourceRows);
+      }
 
       await withHttp(tokens.default, port, async client => {
         expect(sourceRows((await rowsFor(client)).rows)).toHaveLength(3);

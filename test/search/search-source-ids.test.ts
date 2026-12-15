@@ -196,6 +196,17 @@ for (const kind of testBackends()) {
       }
     });
 
+    test('a trusted local __all__ binding includes explicit-only pages for search and query', async () => {
+      for (const op of ['search', 'query'] as const) {
+        const out = await run(op, {
+          query: 'referencefeedmarker',
+          ...(op === 'search' ? { match: 'keyword' } : {}),
+        }, { sourceId: '__all__', localFederatedSourceIds: undefined });
+        expect(out.rows.map(row => `${row.source_id}:${row.slug}`)).toContain('default:notes/curated-default');
+        expect(out.rows.map(row => `${row.source_id}:${row.slug}`)).toContain('reference-feed:notes/reference-feed');
+      }
+    });
+
     test('fixture control: an unnarrowed local read reaches source-b in every arm under test', async () => {
       const search = await run('search', { query: 'zephyrblatt orchard harvest', source_id: '__all__' });
       expect(slugs(search)).toContain('notes/orchard-bravo');
