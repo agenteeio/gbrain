@@ -15,10 +15,12 @@
  * ADD COLUMN on both engines, #5216). All-NULL reads as "unrecorded".
  *
  * A column added to facts, takes or timeline_entries must be classified here
- * (content or projection) and the trigger function re-created by that
- * migration (re-run WRITE_ATTRIBUTION_SCHEMA_SQL, as v192 re-runs the writer
- * guard); the classification test in test/write-attribution.test.ts fails
- * until it is.
+ * (content or projection) and the trigger function re-created by the
+ * migration after the column exists. The pre-v336 function remains in the
+ * attribution schema migration so clean installs can replay earlier
+ * migrations before timeline_entries.caused_by_event exists; v336 installs
+ * the current function after adding that column. The classification test in
+ * test/write-attribution.test.ts fails until every column is accounted for.
  */
 import { TRUST_ROW_COLUMNS } from '../trust/schema.ts';
 import { requireMaintainerPoliciesSql } from '../derived-state-maintainers.ts';
@@ -47,7 +49,7 @@ export const WRITE_ATTRIBUTION_CONTENT_COLUMNS: Record<AttributedTable, readonly
   takes: ['id', 'page_id', 'row_num', 'claim', 'kind', 'holder', 'weight', 'since_date', 'until_date', 'source',
     'superseded_by', 'active', 'resolved_at', 'resolved_outcome', 'resolved_value', 'resolved_unit', 'resolved_source',
     'resolved_by', 'created_at', 'resolved_quality'],
-  timeline_entries: ['id', 'page_id', 'date', 'source', 'summary', 'detail', 'event_page_id', 'created_at', 'source_page_id'],
+  timeline_entries: ['id', 'page_id', 'date', 'source', 'summary', 'detail', 'event_page_id', 'created_at', 'source_page_id', 'caused_by_event'],
 };
 /**
  * Columns whose change leaves attribution untouched: physical projections
@@ -67,8 +69,8 @@ const SETTINGS = `
     principal_kind := NULLIF(current_setting('gbrain.write_principal_kind', true), '');
     principal_id := NULLIF(current_setting('gbrain.write_principal_id', true), '');`;
 const tuple = (row: 'NEW' | 'OLD', columns: readonly string[]) => `(${columns.map(column => `${row}.${column}`).join(', ')})`;
-const contentChanged = (table: AttributedTable) => {
-  const columns = WRITE_ATTRIBUTION_CONTENT_COLUMNS[table];
+const contentChanged = (table: AttributedTable, columnsByTable: Record<AttributedTable, readonly string[]>) => {
+  const columns = columnsByTable[table];
   return `${tuple('NEW', columns)} IS DISTINCT FROM ${tuple('OLD', columns)}`;
 };
 const typed = (column: string) => column.endsWith('request_id') ? 'UUID' : column.endsWith('_at') ? 'TIMESTAMPTZ' : 'TEXT';
@@ -95,7 +97,13 @@ const FACT_CONTENT_WITHOUT_STAMP = WRITE_ATTRIBUTION_CONTENT_COLUMNS.facts.filte
  * keeps the inserted (or supplied) values; any other content change still
  * moves it.
  */
-export const STAMP_ROW_FUNCTION = `CREATE OR REPLACE FUNCTION gbrain_stamp_write_attribution() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
+const contentColumnsBeforeV336: Record<AttributedTable, readonly string[]> = {
+  facts: WRITE_ATTRIBUTION_CONTENT_COLUMNS.facts,
+  takes: WRITE_ATTRIBUTION_CONTENT_COLUMNS.takes,
+  timeline_entries: WRITE_ATTRIBUTION_CONTENT_COLUMNS.timeline_entries.filter(column => column !== 'caused_by_event'),
+};
+
+const stampRowFunction = (columnsByTable: Record<AttributedTable, readonly string[]>) => `CREATE OR REPLACE FUNCTION gbrain_stamp_write_attribution() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
 DECLARE req uuid; principal_kind text; principal_id text; changed boolean;
 BEGIN${SETTINGS}
   IF TG_OP = 'INSERT' THEN
@@ -110,7 +118,7 @@ BEGIN${SETTINGS}
     NEW.write_request_id := OLD.write_request_id; NEW.write_principal_kind := OLD.write_principal_kind; NEW.write_principal_id := OLD.write_principal_id;
   END IF;
   ${ATTRIBUTED_TABLES.map((table, index) => `${index === 0 ? 'IF' : 'ELSIF'} TG_TABLE_NAME = '${table}' THEN
-    changed := ${contentChanged(table)};`).join('\n  ')}
+    changed := ${contentChanged(table, columnsByTable)};`).join('\n  ')}
   ELSE
     RAISE EXCEPTION 'gbrain_stamp_write_attribution is not classified for table %', TG_TABLE_NAME;
   END IF;
@@ -127,6 +135,11 @@ BEGIN${SETTINGS}
   END IF;
   RETURN NEW;
 END $fn$`;
+
+/** Function kept by migrations before v336, when timeline_entries lacks caused_by_event. */
+export const STAMP_ROW_FUNCTION_PRE_V336 = stampRowFunction(contentColumnsBeforeV336);
+/** Current function; v336 installs it only after adding timeline_entries.caused_by_event. */
+export const STAMP_ROW_FUNCTION = stampRowFunction(WRITE_ATTRIBUTION_CONTENT_COLUMNS);
 
 /**
  * Sorts after pages_knowledge_revision, which assigns the new revision. Tag
@@ -174,7 +187,7 @@ export const WRITE_ATTRIBUTION_SCHEMA_STATEMENTS = [
   addColumns('pages', REVISION_ATTRIBUTION_COLUMNS),
   addColumns('page_versions', VERSION_ATTRIBUTION_COLUMNS),
   ...ATTRIBUTED_TABLES.map(table => addColumns(table, ROW_ATTRIBUTION_COLUMNS)),
-  STAMP_ROW_FUNCTION,
+  STAMP_ROW_FUNCTION_PRE_V336,
   STAMP_REVISION_FUNCTION,
   STAMP_VERSION_FUNCTION,
   ...ATTRIBUTED_TABLES.flatMap(table => [
