@@ -989,9 +989,11 @@ export async function noGrantFloorReads(engine: BrainEngine, sourceId: string): 
  *   - explicit tiers (`flag` / `env` / `dotfile`): the user named a source;
  *     scalar scope stands (that IS the qualified case);
  *   - no other federated source exists: keep the scalar fast path unchanged;
- *   - #2928: the resolved source is explicitly isolated (config.federated =
- *     false): it must not be mixed into a cross-source read in EITHER
- *     direction, so the scalar scope stands.
+ *   - #2928: the resolved source is explicitly isolated (`config.federated =
+ *     false`): it must not be mixed into a cross-source read in EITHER
+ *     direction, so the scalar scope stands;
+ *   - `config.explicit_search_only = true`: it is never a default-search peer,
+ *     and a source with that setting cannot widen an unqualified read.
  *
  * Archived sources are excluded (same rationale as pickSoleNonDefaultSource);
  * the archived column is v34+, so fall back to the un-archived query on older
@@ -1011,13 +1013,57 @@ export async function localFederatedSourceIds(
   return federatedSetFor(await liveSourceRows(engine), sourceId);
 }
 
+/** A source marked explicit-only is available to named reads, not implicit search. */
+function isExplicitSearchOnly(config: unknown): boolean {
+  return parseSourceConfig(config).explicit_search_only === true;
+}
+
+/**
+ * Remove sources explicitly kept out of default search from an otherwise
+ * authorized implicit search scope. The caller first resolves its ordinary
+ * source/grant scope; this helper only narrows it. A trusted local invocation
+ * routed by cwd into an explicit-only source falls back to the live `default`
+ * source, while flag/env/dotfile bindings and stdio bindings remain deliberate
+ * selections.
+ */
+export async function narrowImplicitSearchScope(
+  engine: BrainEngine,
+  scope: { sourceId?: string; sourceIds?: string[] },
+  options: { remote?: boolean; localSourceImplicit?: boolean; explicitReadBinding?: boolean } = {},
+): Promise<{ sourceId?: string; sourceIds?: string[] }> {
+  const rows = await liveSourceRows(engine);
+  const explicitOnly = new Set(rows.filter(row => isExplicitSearchOnly(row.config)).map(row => row.id));
+  if (explicitOnly.size === 0) return scope;
+
+  if (scope.sourceIds !== undefined) {
+    const sourceIds = scope.sourceIds.filter(id => !explicitOnly.has(id));
+    return sourceIds.length === scope.sourceIds.length ? scope : { sourceIds };
+  }
+
+  if (scope.sourceId !== undefined) {
+    if (!explicitOnly.has(scope.sourceId) || options.explicitReadBinding === true) return scope;
+    if (options.localSourceImplicit === true && options.remote === false) {
+      const fallback = rows.find(row => row.id === 'default' && row.archived !== true && !isExplicitSearchOnly(row.config));
+      return fallback ? { sourceId: 'default' } : { sourceIds: [] };
+    }
+    // A trusted CLI selection is deliberate. Remote scalar scopes represent
+    // the caller's implicit floor, so an excluded anchor must read nothing.
+    return options.remote === true ? { sourceIds: [] } : scope;
+  }
+
+  // An unscoped implicit read must remain finite once any source is excluded.
+  if (options.explicitReadBinding === true) return scope;
+  return { sourceIds: rows.filter(row => !explicitOnly.has(row.id)).map(row => row.id) };
+}
+
 /**
  * #5081 — explicit-read admission for a stdio connection bound by
  * `GBRAIN_SOURCE` (tier `env`) or a `.gbrain-source` pin (tier `dotfile`).
  * The admitted set is exactly what `localFederatedSourceIds` would compute for
  * the same source on a non-explicit tier (one shared `federatedSetFor`), so a
  * bound connection may NAME the sources an unbound one reads unqualified. The
- * #2928 isolated anchor (`config.federated === false`) admits only itself.
+ * #2928 isolated anchor (`config.federated === false`) admits only itself;
+ * an explicit-only source is likewise absent from the peer set.
  * Unqualified reads of a bound connection stay scalar: the result goes on
  * `OperationContext.explicitReadBinding`, never `localFederatedSourceIds`.
  * Returns undefined for every other tier (no extra query).
@@ -1059,17 +1105,20 @@ function federatedSetFor(
   // #2928: an EXPLICITLY isolated anchor (`sources unfederate` /
   // `--no-federated` → config.federated = false) opted out of cross-source
   // read mixing — never widen it into the federated set (which would drag
-  // other sources' pages into its unqualified reads and vice versa). Scalar
-  // scope stands. UNSET federated keeps the pre-#2928 widening behavior;
-  // write routing (tier 5.5 above) is deliberately untouched.
+  // other sources' pages into its unqualified reads and vice versa). The
+  // explicit-only setting also keeps the anchor out of default search even if
+  // a restore later sets federated back to true. Scalar scope stands here;
+  // search/query apply the default-search exclusion separately. UNSET
+  // federated keeps the pre-#2928 widening behavior; write routing (tier 5.5
+  // above) is deliberately untouched.
   const resolvedRow = rows.find((row) => row.id === sourceId);
-  if (resolvedRow && parseSourceConfig(resolvedRow.config).federated === false) {
+  if (resolvedRow && (parseSourceConfig(resolvedRow.config).federated === false || isExplicitSearchOnly(resolvedRow.config))) {
     return undefined;
   }
   const ids = [
     sourceId,
     ...rows
-      .filter((row) => row.archived !== true && isSourceFederated(row.config))
+      .filter((row) => row.archived !== true && isSourceFederated(row.config) && !isExplicitSearchOnly(row.config))
       .map((row) => row.id)
       .filter((id) => id !== sourceId),
   ];

@@ -16,6 +16,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { importFromContent } from '../src/core/import-file.ts';
 import { OPERATION_CLASSES } from '../src/cli/enforced-member-classes.ts';
 import { testBackends } from './helpers/test-backends.ts';
 import { enforcedMemberBrain, FIRST, HIDDEN, HIDDEN_FACT, leaks, MEMBER, NOTICE, OPEN_FACT, OWNER, PAGES, VISIBLE, type Key } from './helpers/enforced-member-brain.ts';
@@ -97,6 +98,32 @@ for (const kind of testBackends()) {
       expect(JSON.parse(stats.stdout).total_pages).toBe(VISIBLE.length);
       const get = await cli(['get', PAGES.mine.slug]);
       expect(get.stdout).toContain(PAGES.mine.canary);
+    }, 240_000);
+
+    test('search and query preserve an explicit-only source selection', async () => {
+      const slug = 'notes/archive-only-example';
+      const marker = 'archiveledgercanary';
+      await withBrain(async engine => {
+        await engine.executeRaw(`INSERT INTO sources (id, name, config)
+          VALUES ('archive', 'archive', '{"federated": false, "explicit_search_only": true}'::jsonb)`);
+        await importFromContent(engine, slug,
+          `---\ntype: note\ntitle: Archive only example\n---\n# Archive only example\n\nHarbor ledger ${marker}.\n`,
+          { sourceId: 'archive', noEmbed: true });
+      });
+
+      const cases = [
+        ['search', ['search', marker, '--match', 'keyword', '--json']],
+        ['query', ['query', marker, '--no-expand', '--json']],
+      ] as const;
+      for (const [command, args] of cases) {
+        const implicit = await cli([...args]);
+        expect({ command, exit: implicit.exitCode, archiveVisible: implicit.stdout.includes(slug) })
+          .toEqual({ command, exit: 0, archiveVisible: false });
+
+        const explicit = await cli([...args, '--source', 'archive']);
+        expect({ command, exit: explicit.exitCode, archiveVisible: explicit.stdout.includes(slug), notice: explicit.stderr.includes(NOTICE) })
+          .toEqual({ command, exit: 0, archiveVisible: true, notice: true });
+      }
     }, 240_000);
 
     test('recall shows no hidden fact or page on its facts arms and its page arm', async () => {

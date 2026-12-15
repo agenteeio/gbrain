@@ -302,7 +302,12 @@ function syncSourceArg(command: string, args: readonly string[]): string | null 
   return source ?? '';
 }
 
-export interface EnforcedScope { sourceId?: string; localFederatedSourceIds?: string[]; config?: import('../core/config.ts').GBrainConfig }
+export interface EnforcedScope {
+  sourceId?: string;
+  explicitSourceId?: string;
+  localFederatedSourceIds?: string[];
+  config?: import('../core/config.ts').GBrainConfig;
+}
 
 /**
  * A read answered as the in-process stdio MCP server bound to the member would answer it, unpacked to the operation's
@@ -317,6 +322,16 @@ export async function enforcedRead(engine: BrainEngine, command: string, opName:
   const [{ dispatchToolCall }, { loadOperation }] = await Promise.all([import('../mcp/dispatch.ts'), import('../core/operation-load.ts')]);
   const declared = (await loadOperation(opName))?.params ?? {};
   const wire = Object.fromEntries(Object.entries(params).filter(([k]) => k in declared));
+  // makeContext already validated the selected CLI binding. Carry that deliberate
+  // scope as a wire selector so the remote search policy does not mistake an
+  // explicit-only source for an implicit member floor. Per-call selectors win;
+  // dispatch still enforces the member's source grants and hidden-source checks.
+  if ((opName === 'search' || opName === 'query')
+    && scope.explicitSourceId !== undefined
+    && wire.source_id === undefined
+    && wire.source_ids === undefined) {
+    wire.source_id = scope.explicitSourceId;
+  }
   const out = await dispatchToolCall(engine, opName, wire, {
     remote: true, transport: 'stdio', stdioMember: member, enforcedMember: true, admissionOrigin: 'interactive',
     takesHoldersAllowList: ['world'],
