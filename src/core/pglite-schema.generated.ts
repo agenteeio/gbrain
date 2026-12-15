@@ -293,7 +293,8 @@ CREATE TABLE IF NOT EXISTS timeline_entries (
   summary  TEXT    NOT NULL,
   detail   TEXT    NOT NULL DEFAULT '',
   event_page_id INTEGER REFERENCES pages(id) ON DELETE CASCADE,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  caused_by_event INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_timeline_page ON timeline_entries(page_id);

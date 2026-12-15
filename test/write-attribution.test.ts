@@ -21,6 +21,7 @@ import { PGLiteEngine } from '../src/core/pglite-engine.ts';
 import type { BrainEngine } from '../src/core/engine.ts';
 import type { OperationContext } from '../src/core/ops/contract.ts';
 import { operationsByName } from '../src/core/operations.ts';
+import { runMigrations } from '../src/core/migrate.ts';
 import { mintLegacyToken } from '../src/core/token-mint.ts';
 import { localHostId, registerLocalWriter, readLocalWriter } from '../src/core/persistence/identity.ts';
 import { getWriteRequest } from '../src/core/persistence/journal.ts';
@@ -37,7 +38,7 @@ import { LEGACY_EMBEDDING_CONFIG } from './helpers/legacy-embedding-config.ts';
 import { isolatedPersistencePostgres } from './helpers/persistence-postgres.ts';
 import { TEST_WRITE_ATTRIBUTION } from './helpers/write-attribution.ts';
 import { withCoordinatedWrite } from '../src/core/persistence/context.ts';
-import { maintenanceAttribution, withWriteAttribution, type WriteAttribution } from '../src/core/persistence/attribution.ts';
+import { maintenanceAttribution, principalAttribution, withWriteAttribution, type WriteAttribution } from '../src/core/persistence/attribution.ts';
 import { withEnv } from './helpers/with-env.ts';
 import { claimWorktree } from '../src/core/persistence/ownership.ts';
 import { performManagedSync } from '../src/core/persistence/sync-run.ts';
@@ -45,7 +46,8 @@ import { runManagedStaleExtraction } from '../src/core/persistence/links-mainten
 import { runExtractFacts } from '../src/core/cycle/extract-facts.ts';
 import { extractTakes } from '../src/core/cycle/extract-takes.ts';
 import {
-  ROW_ATTRIBUTION_COLUMNS, WRITE_ATTRIBUTION_CONTENT_COLUMNS, WRITE_ATTRIBUTION_PROJECTION_COLUMNS, type AttributedTable,
+  ROW_ATTRIBUTION_COLUMNS, STAMP_ROW_FUNCTION_PRE_V336, WRITE_ATTRIBUTION_CONTENT_COLUMNS,
+  WRITE_ATTRIBUTION_PROJECTION_COLUMNS, type AttributedTable,
 } from '../src/core/persistence/attribution-schema.ts';
 
 const engines: BrainEngine[] = [];
@@ -453,6 +455,53 @@ describe('maintenance attribution', () => {
 });
 
 describe('write attribution column classification', () => {
+  test('a cause-only timeline edit records the second principal on fresh and v335-upgraded PGLite databases', async () => {
+    const assertCauseEditIsAttributed = async (engine: BrainEngine) => {
+      const brain = await managedBrain(engine);
+      const slug = 'notes/timeline-cause-example';
+      await run(brain.oauth, 'put_page', {
+        slug,
+        content: page('Timeline cause', 'Profile\n\n## Timeline\n- **2026-09-15** | manual — Cause example'),
+      });
+      const [entry] = await engine.executeRaw<{ id: number }>(
+        `SELECT t.id FROM timeline_entries t JOIN pages p ON p.id=t.page_id
+         WHERE p.source_id=$1 AND p.slug=$2`, [brain.sourceId, slug]);
+
+      await engine.transaction(tx => withCoordinatedWrite(tx, [brain.sourceId], () => tx.executeRaw(
+        'UPDATE timeline_entries SET caused_by_event=$1 WHERE id=$2', [1234, entry.id]), principalAttribution(brain.principals.token)));
+
+      const [row] = await engine.executeRaw<{
+        caused_by_event: number; write_principal_kind: string; write_principal_id: string;
+        last_write_principal_kind: string; last_write_principal_id: string;
+      }>(`SELECT caused_by_event,write_principal_kind,write_principal_id,last_write_principal_kind,last_write_principal_id
+          FROM timeline_entries WHERE id=$1`, [entry.id]);
+      expect(row).toEqual({
+        caused_by_event: 1234,
+        write_principal_kind: brain.principals.oauth.kind,
+        write_principal_id: brain.principals.oauth.id,
+        last_write_principal_kind: brain.principals.token.kind,
+        last_write_principal_id: brain.principals.token.id,
+      });
+    };
+
+    const engine = new PGLiteEngine();
+    await engine.connect({});
+    try {
+      await engine.initSchema();
+      await assertCauseEditIsAttributed(engine);
+
+      await disposePersistenceConsumer(engine);
+      await engine.executeRaw('ALTER TABLE timeline_entries DROP COLUMN caused_by_event');
+      await engine.executeRaw(STAMP_ROW_FUNCTION_PRE_V336);
+      await engine.setConfig('version', '335');
+      expect(await runMigrations(engine)).toEqual({ applied: 1, current: 336 });
+      await assertCauseEditIsAttributed(engine);
+    } finally {
+      await disposePersistenceConsumer(engine);
+      await engine.disconnect();
+    }
+  }, 120_000);
+
   test('every column of facts, takes and timeline_entries is content, physical projection or attribution', async () => {
     for (const engine of engines) {
       for (const table of Object.keys(WRITE_ATTRIBUTION_CONTENT_COLUMNS) as AttributedTable[]) {

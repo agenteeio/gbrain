@@ -1,6 +1,6 @@
 import type { Migration } from './types.ts';
 import { FACT_INSERT_GUARD_SQL } from '../facts/insert-guard-schema.ts';
-import { STAMP_ROW_FUNCTION } from '../persistence/attribution-schema.ts';
+import { STAMP_ROW_FUNCTION_PRE_V336 } from '../persistence/attribution-schema.ts';
 
 // Applied by src/core/migrate.ts on the next initSchema(); see docs/ENGINES.md
 // ("Canonical schema sources") for when schema.sql or a TS fragment also changes.
@@ -17,5 +17,5 @@ export const v264: Migration = {
   version: 264,
   name: 'set_based_fact_insert_guards',
   idempotent: true,
-  sql: `${STAMP_ROW_FUNCTION};\n${FACT_INSERT_GUARD_SQL}`,
+  sql: `${STAMP_ROW_FUNCTION_PRE_V336};\n${FACT_INSERT_GUARD_SQL}`,
 };

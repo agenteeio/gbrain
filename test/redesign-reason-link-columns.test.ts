@@ -8,6 +8,7 @@ import { createSqlPreviewReader } from '../ops/redesign/preview-summary-reader.t
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 const rollbackSql = readFileSync(resolve(import.meta.dir, '../src/core/schema-migrations/v335-redesign-reason-link-columns.rollback.sql'), 'utf8');
+const causedByEventRollbackSql = readFileSync(resolve(import.meta.dir, '../src/core/schema-migrations/v336-timeline-caused-by-event.rollback.sql'), 'utf8');
 
 const EXPECTED_COLUMNS = [
   { table_name: 'facts', column_name: 'caused_by_event', data_type: 'integer', is_nullable: 'YES' },
@@ -53,6 +54,49 @@ async function reasonLinkColumns(engine: PGLiteEngine) {
     ORDER BY table_name, column_name`);
 }
 
+async function causedByEventColumn(engine: PGLiteEngine) {
+  return engine.executeRaw<{
+    table_name: string;
+    column_name: string;
+    data_type: string;
+    udt_name: string;
+    is_nullable: string;
+    column_default: string | null;
+    ordinal_position: number;
+  }>(`
+    SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default, ordinal_position
+    FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'timeline_entries' AND column_name = 'caused_by_event'`);
+}
+
+async function catalogColumns(engine: PGLiteEngine) {
+  return engine.executeRaw<{
+    table_name: string;
+    column_name: string;
+    ordinal_position: number;
+    data_type: string;
+    udt_name: string;
+    is_nullable: string;
+    column_default: string | null;
+  }>(`
+    SELECT table_name, column_name, ordinal_position, data_type, udt_name, is_nullable, column_default
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+    ORDER BY table_name, ordinal_position`);
+}
+
+async function attributionFunctionBody(engine: PGLiteEngine): Promise<string> {
+  const [row] = await engine.executeRaw<{ body: string }>(`
+    SELECT p.prosrc AS body
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = current_schema()
+      AND p.proname = 'gbrain_stamp_write_attribution'
+      AND p.pronargs = 0`);
+  if (!row) throw new Error('v336_attribution_function_missing');
+  return row.body;
+}
+
 async function insertPage(engine: PGLiteEngine, slug: string): Promise<number> {
   const [row] = await engine.executeRaw<{ id: number }>(`INSERT INTO pages
     (source_id, slug, type, title, compiled_truth, frontmatter, created_at, updated_at)
@@ -87,12 +131,12 @@ async function insertLegacyFact(engine: PGLiteEngine, slug: string, fact: string
 
 async function insertTimeline(
   engine: PGLiteEngine,
-  input: { pageId: number; summary: string; sourcePageId?: number | null },
+  input: { pageId: number; summary: string; eventPageId?: number | null; sourcePageId?: number | null },
 ): Promise<number> {
   const [row] = await engine.executeRaw<{ id: number }>(`INSERT INTO timeline_entries
     (page_id, date, source, summary, detail, event_page_id, source_page_id)
-    VALUES ($1, '2025-02-01', 'fixture', $2, '', NULL, $3)
-    RETURNING id`, [input.pageId, input.summary, input.sourcePageId ?? null]);
+    VALUES ($1, '2025-02-01', 'fixture', $2, '', $3, $4)
+    RETURNING id`, [input.pageId, input.summary, input.eventPageId ?? null, input.sourcePageId ?? null]);
   if (!row) throw new Error(`reason_link_timeline_insert_failed:${input.summary}`);
   return Number(row.id);
 }
@@ -122,11 +166,20 @@ function previewExecutor(engine: PGLiteEngine): SqlExecutor {
   } as unknown as SqlExecutor;
 }
 
-describe('redesign reason-link columns v335', () => {
-  test('fresh PGLite schema has three nullable integer columns and attribution triggers', async () => {
-    expect(LATEST_VERSION).toBe(335);
-    expect(await fresh.getConfig('version')).toBe('335');
+describe('redesign reason-link columns v335/v336', () => {
+  test('fresh PGLite schema has the v335 reason columns and v336 timeline cause column', async () => {
+    expect(LATEST_VERSION).toBe(336);
+    expect(await fresh.getConfig('version')).toBe('336');
     expect(await reasonLinkColumns(fresh)).toEqual(EXPECTED_COLUMNS);
+    expect(await causedByEventColumn(fresh)).toEqual([{
+      table_name: 'timeline_entries',
+      column_name: 'caused_by_event',
+      data_type: 'integer',
+      udt_name: 'int4',
+      is_nullable: 'YES',
+      column_default: null,
+      ordinal_position: 9,
+    }]);
 
     const triggers = await fresh.executeRaw<{ table_name: string; trigger_name: string; function_name: string; function_body: string }>(`
       SELECT table_rel.relname AS table_name, trigger_row.tgname AS trigger_name,
@@ -153,20 +206,44 @@ describe('redesign reason-link columns v335', () => {
       const timelineId = await insertLegacyTimeline(engine, pageId, 'Existing timeline event');
       const beforeFact = await engine.executeRaw('SELECT id, entity_slug, fact, kind, visibility, source, source_markdown_slug FROM facts WHERE id=$1', [factId]);
       const beforeTimeline = await engine.executeRaw('SELECT id, page_id, date, source, summary, detail, event_page_id FROM timeline_entries WHERE id=$1', [timelineId]);
+      const beforeCounts = {
+        facts: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM facts'))[0]?.count),
+        timeline: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM timeline_entries'))[0]?.count),
+      };
 
       await rawDb(engine).exec(`ALTER TABLE facts DROP COLUMN IF EXISTS caused_by_event;
         ALTER TABLE facts DROP COLUMN IF EXISTS source_page_id;
-        ALTER TABLE timeline_entries DROP COLUMN IF EXISTS source_page_id;`);
+        ALTER TABLE timeline_entries DROP COLUMN IF EXISTS source_page_id;
+        ALTER TABLE timeline_entries DROP COLUMN IF EXISTS caused_by_event;`);
+      expect(await causedByEventColumn(engine)).toEqual([]);
       await engine.setConfig('version', '334');
       const result = await runMigrations(engine);
 
-      expect(result).toEqual({ applied: 1, current: 335 });
-      expect(await engine.getConfig('version')).toBe('335');
+      expect(result).toEqual({ applied: 2, current: 336 });
+      expect(await engine.getConfig('version')).toBe('336');
       expect(await reasonLinkColumns(engine)).toEqual(EXPECTED_COLUMNS);
+      expect(await causedByEventColumn(engine)).toMatchObject([{
+        table_name: 'timeline_entries',
+        column_name: 'caused_by_event',
+        data_type: 'integer',
+        udt_name: 'int4',
+        is_nullable: 'YES',
+        column_default: null,
+      }]);
       expect(await engine.executeRaw('SELECT id, entity_slug, fact, kind, visibility, source, source_markdown_slug FROM facts WHERE id=$1', [factId])).toEqual(beforeFact);
       expect(await engine.executeRaw('SELECT id, page_id, date, source, summary, detail, event_page_id FROM timeline_entries WHERE id=$1', [timelineId])).toEqual(beforeTimeline);
+      expect({
+        facts: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM facts'))[0]?.count),
+        timeline: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM timeline_entries'))[0]?.count),
+      }).toEqual(beforeCounts);
       expect(await engine.executeRaw('SELECT caused_by_event, source_page_id FROM facts WHERE id=$1', [factId])).toEqual([{ caused_by_event: null, source_page_id: null }]);
       expect(await engine.executeRaw('SELECT source_page_id FROM timeline_entries WHERE id=$1', [timelineId])).toEqual([{ source_page_id: null }]);
+      expect(await engine.executeRaw('SELECT caused_by_event FROM timeline_entries WHERE id=$1', [timelineId])).toEqual([{ caused_by_event: null }]);
+      expect(await engine.executeRaw('SELECT count(*)::int AS count FROM timeline_entries WHERE caused_by_event IS NOT NULL')).toEqual([{ count: 0 }]);
+
+      const repeat = await runMigrations(engine);
+      expect(repeat).toEqual({ applied: 0, current: 336 });
+      expect(await engine.getConfig('version')).toBe('336');
     } finally {
       await engine.disconnect();
     }
@@ -194,6 +271,129 @@ describe('redesign reason-link columns v335', () => {
       timeline: await fresh.executeRaw('SELECT id, summary, source_page_id FROM timeline_entries WHERE id=$1', [timelineId]),
     }).toEqual(before);
   });
+
+  test('v336 SQL reapplication and rollback affect only the nullable timeline column', async () => {
+    const migration = MIGRATIONS.find(candidate => candidate.version === 336);
+    expect(migration).toMatchObject({ name: 'timeline_caused_by_event', idempotent: true });
+    if (!migration?.sql) throw new Error('v336_migration_sql_missing');
+
+    const engine = await openFreshEngine();
+    try {
+      const ownerPageId = await insertPage(engine, 'clients/reason-link-cause-owner');
+      const decisionPageId = await insertPage(engine, 'decisions/reason-link-cause');
+      const projectionPageId = await insertPage(engine, 'events/reason-link-projection');
+      expect(decisionPageId).not.toBe(projectionPageId);
+      await rawDb(engine).exec('ALTER TABLE timeline_entries DROP COLUMN caused_by_event');
+      expect(await causedByEventColumn(engine)).toEqual([]);
+      const timelineId = await insertTimeline(engine, {
+        pageId: ownerPageId,
+        eventPageId: projectionPageId,
+        summary: 'Decision-linked projection',
+      });
+      expect(decisionPageId).not.toBe(timelineId);
+
+      const beforeRows = await engine.executeRaw(
+        'SELECT id, page_id, date, source, summary, detail, event_page_id FROM timeline_entries WHERE id=$1',
+        [timelineId],
+      );
+      const beforeCounts = {
+        pages: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM pages'))[0]?.count),
+        timeline: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM timeline_entries'))[0]?.count),
+      };
+
+      await rawDb(engine).exec(migration.sql);
+      const rowsAfterFirstApply = await engine.executeRaw(
+        'SELECT id, page_id, date, source, summary, detail, event_page_id, caused_by_event FROM timeline_entries WHERE id=$1',
+        [timelineId],
+      );
+      await rawDb(engine).exec(migration.sql);
+      expect(await engine.executeRaw(
+        'SELECT id, page_id, date, source, summary, detail, event_page_id, caused_by_event FROM timeline_entries WHERE id=$1',
+        [timelineId],
+      )).toEqual(rowsAfterFirstApply);
+      expect(rowsAfterFirstApply).toEqual([{
+        ...(beforeRows[0] as Record<string, unknown>),
+        caused_by_event: null,
+      }]);
+
+      const [causeColumn] = await causedByEventColumn(engine);
+      const timelineColumnPositions = await engine.executeRaw<{ ordinal_position: number }>(`
+        SELECT ordinal_position FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'timeline_entries'`);
+      expect(causeColumn).toMatchObject({
+        data_type: 'integer',
+        udt_name: 'int4',
+        is_nullable: 'YES',
+        column_default: null,
+      });
+      expect(causeColumn?.ordinal_position).toBe(Math.max(...timelineColumnPositions.map((row) => row.ordinal_position)));
+
+      await engine.transaction(async (tx) => {
+        await tx.executeRaw('UPDATE timeline_entries SET caused_by_event=$1 WHERE id=$2', [decisionPageId, timelineId]);
+        const [linked] = await tx.executeRaw<{
+          caused_by_event: number;
+          event_page_id: number;
+          reason_page_id: number;
+          projected_page_id: number;
+        }>(`SELECT entry.caused_by_event, entry.event_page_id,
+              reason_page.id AS reason_page_id, projection_page.id AS projected_page_id
+            FROM timeline_entries entry
+            JOIN pages reason_page ON reason_page.id = entry.caused_by_event
+            JOIN pages projection_page ON projection_page.id = entry.event_page_id
+            WHERE entry.id = $1`, [timelineId]);
+        expect(linked).toEqual({
+          caused_by_event: decisionPageId,
+          event_page_id: projectionPageId,
+          reason_page_id: decisionPageId,
+          projected_page_id: projectionPageId,
+        });
+      });
+
+      const v336AttributionFunction = await attributionFunctionBody(engine);
+      const rollbackRefusal = await rawDb(engine).exec(causedByEventRollbackSql).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(rollbackRefusal).toBeInstanceOf(Error);
+      expect((rollbackRefusal as Error).message)
+        .toBe('Cannot roll back v336: timeline_entries.caused_by_event contains data');
+      expect(await engine.executeRaw(
+        'SELECT caused_by_event, event_page_id FROM timeline_entries WHERE id=$1',
+        [timelineId],
+      )).toEqual([{ caused_by_event: decisionPageId, event_page_id: projectionPageId }]);
+      expect(await attributionFunctionBody(engine)).toBe(v336AttributionFunction);
+
+      const beforeRollbackColumns = await catalogColumns(engine);
+      const rowsBeforeRollback = await engine.executeRaw(
+        'SELECT id, page_id, date, source, summary, detail, event_page_id FROM timeline_entries WHERE id=$1',
+        [timelineId],
+      );
+      expect(rowsBeforeRollback).toEqual(beforeRows);
+
+      await engine.executeRaw('UPDATE timeline_entries SET caused_by_event=NULL WHERE id=$1', [timelineId]);
+      expect(await engine.executeRaw<{ count: number }>(
+        'SELECT count(*)::int AS count FROM timeline_entries WHERE caused_by_event IS NOT NULL',
+      )).toEqual([{ count: 0 }]);
+      await rawDb(engine).exec(causedByEventRollbackSql);
+
+      expect(await causedByEventColumn(engine)).toEqual([]);
+      expect((await catalogColumns(engine))).toEqual(beforeRollbackColumns.filter((column) =>
+        !(column.table_name === 'timeline_entries' && column.column_name === 'caused_by_event'),
+      ));
+      expect(await reasonLinkColumns(engine)).toEqual(EXPECTED_COLUMNS);
+      expect(await engine.getConfig('version')).toBe('336');
+      expect(await engine.executeRaw(
+        'SELECT id, page_id, date, source, summary, detail, event_page_id FROM timeline_entries WHERE id=$1',
+        [timelineId],
+      )).toEqual(beforeRows);
+      expect({
+        pages: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM pages'))[0]?.count),
+        timeline: Number((await engine.executeRaw<{ count: number }>('SELECT count(*)::int AS count FROM timeline_entries'))[0]?.count),
+      }).toEqual(beforeCounts);
+    } finally {
+      await engine.disconnect();
+    }
+  }, 120_000);
 
   test('slice 1 preview reader resolves a fact to its existing PGLite timeline row', async () => {
     const slug = 'clients/reason-link-preview';

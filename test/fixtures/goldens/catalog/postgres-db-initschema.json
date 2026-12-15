@@ -3293,7 +3293,8 @@
           "5 summary text/text NOT NULL",
           "6 detail text/text NOT NULL DEFAULT ''::text",
           "7 event_page_id integer/int4 NULL",
-          "8 created_at timestamp with time zone/timestamptz NOT NULL DEFAULT now()"
+          "8 created_at timestamp with time zone/timestamptz NOT NULL DEFAULT now()",
+          "9 caused_by_event integer/int4 NULL"
         ],
         "flags": "relkind=r rls=true force_rls=false"
       },

@@ -239,8 +239,21 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
         with:
           bun-version: 1.4.4
-      # rustup reads the pinned version from rust/rust-toolchain.toml. Every runner this workflow
-      # uses ships rustup; a runner without it fails here rather than piping an installer into sh.
+      - name: Read pinned Rust toolchain channel
+        id: rustchannel
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = \"\(.*\)\"$/\1/p' "$GITHUB_WORKSPACE/rust/rust-toolchain.toml")"
+          test -n "$channel"
+          echo "value=$channel" >> "$GITHUB_OUTPUT"
+      - name: Install rustup and the pinned toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master, 1.100.1 patch release
+        with:
+          toolchain: ${{ steps.rustchannel.outputs.value }}
+          components: clippy, rustfmt
+      # The toolchain action installs rustup if the runner lacks it. This step then
+      # selects the pinned version through rustup as before.
       - name: Install the pinned Rust toolchain
         shell: bash
         run: |

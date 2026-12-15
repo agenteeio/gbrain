@@ -56,6 +56,19 @@ function requireCaptured(key: string): CatalogSnapshot {
   return snap;
 }
 
+function assertCausedByEventColumn(snapshot: CatalogSnapshot): void {
+  const column = snapshot.tables
+    .find((table) => table.name === 'timeline_entries')
+    ?.columns.find((candidate) => candidate.name === 'caused_by_event');
+  expect(column).toMatchObject({
+    name: 'caused_by_event',
+    dataType: 'integer',
+    udtName: 'int4',
+    isNullable: true,
+    columnDefault: null,
+  });
+}
+
 function indexNames(snap: CatalogSnapshot): Set<string> {
   return new Set(snap.indexes.map((i) => i.name));
 }
@@ -64,12 +77,14 @@ describe('PGLite catalog goldens (E4)', () => {
   for (const config of CATALOG_CONFIGS) {
     test(`engine init, ${config.name}`, async () => {
       const snap = await captureStable(config, capturePgliteEngineCatalog);
+      assertCausedByEventColumn(snap);
       captured.set(`engine:${config.name}`, snap);
       expectCatalogGolden(`catalog/pglite-engine-init-${config.name}`, snap);
     }, CAPTURE_TIMEOUT);
 
     test(`schema blob without migrations, ${config.name}`, async () => {
       const snap = await captureStable(config, capturePgliteBlobCatalog);
+      assertCausedByEventColumn(snap);
       captured.set(`blob:${config.name}`, snap);
       expectCatalogGolden(`catalog/pglite-schema-blob-${config.name}`, snap);
     }, CAPTURE_TIMEOUT);
