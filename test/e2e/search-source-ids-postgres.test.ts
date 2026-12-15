@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { configureGateway, resetGateway } from '../../src/core/ai/gateway.ts';
 import { importFromContent } from '../../src/core/import-file.ts';
 import type { BrainEngine } from '../../src/core/engine.ts';
@@ -16,14 +17,15 @@ import { createManagedFixtureSource, withManagedFixtureWrite } from '../helpers/
 
 await registerPostgresTests(() => import('../search/search-source-ids.test.ts'));
 
-if (process.env.DATABASE_URL) {
+const databaseUrl = process.env.DATABASE_URL;
+if (databaseUrl) {
   test('CLI and authenticated HTTP search keep explicit-only archive out of implicit scopes', async () => {
     const home = mkdtempSync(join(tmpdir(), 'gbrain-search-explicit-only-'));
     const archivePath = join(home, 'archive');
     const neutralPath = join(home, 'neutral');
     mkdirSync(archivePath);
     mkdirSync(neutralPath);
-    const isolated = await isolatedPersistencePostgres(process.env.DATABASE_URL);
+    const isolated = await isolatedPersistencePostgres(databaseUrl);
     const engine: BrainEngine = isolated.engine;
     let server: ChildProcess | undefined;
     let provider: ReturnType<typeof Bun.serve> | undefined;
@@ -78,8 +80,9 @@ if (process.env.DATABASE_URL) {
         query: 'marigoldledger', fields: 'full', limit: 20,
         ...(tool === 'search' ? { match: 'keyword' } : { autocut: false }), ...args,
       } });
-      const text = result.content.find(item => item.type === 'text')?.text ?? '[]';
-      return { result, rows: result.isError ? [] : JSON.parse(text) as Array<{ source_id: string; slug: string }> };
+      const validated = CallToolResultSchema.parse(result);
+      const text = validated.content.find(item => item.type === 'text')?.text ?? '[]';
+      return { result: validated, rows: validated.isError ? [] : JSON.parse(text) as Array<{ source_id: string; slug: string }> };
     };
 
     try {
@@ -138,6 +141,10 @@ if (process.env.DATABASE_URL) {
 
       const portServer = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
       const port = portServer.port;
+      if (port === undefined) {
+        portServer.stop(true);
+        throw new Error('Bun did not allocate a port for the HTTP fixture');
+      }
       portServer.stop(true);
       const base = `http://127.0.0.1:${port}`;
       server = spawn('bun', ['--no-env-file', 'run', 'src/cli.ts', 'serve', '--http', '--surface', 'full',
