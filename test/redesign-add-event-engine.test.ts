@@ -132,6 +132,8 @@ describe('addEventEntry runtime acceptance checks', () => {
       const first = await engine.addEventEntry({ ...params('people/target', sourcePageId, { event_page_id: eventPageId }), summary: 'First fixture event' }, context());
       expectWrite(first);
       expect(first).toMatchObject({ inserted: true, source_page_id: sourcePageId, event_page_id: eventPageId });
+      expect(first).not.toHaveProperty('stored_row');
+      expect(first).not.toHaveProperty('write_receipt');
       const [stored] = await engine.executeRaw<{ source_page_id: number; event_page_id: number | null }>(
         'SELECT source_page_id::int AS source_page_id, event_page_id::int AS event_page_id FROM timeline_entries WHERE id=$1', [first.id]);
       expect(stored).toEqual({ source_page_id: sourcePageId, event_page_id: eventPageId });
@@ -445,6 +447,10 @@ describe('addEventEntry runtime acceptance checks', () => {
     await makePage(disk, 'people/disk-target');
     const diskResult = await disk.addEventEntry(params('people/disk-target', sourcePageId), context());
     expectHold(diskResult, 'write_tool_not_enabled');
+    const diskLiveContext = context();
+    const diskLiveResult = await addEventLive(
+      disk, params('people/disk-target', sourcePageId), diskLiveContext.attribution, diskLiveContext.trust);
+    expectHold(diskLiveResult, 'live_requirements_invalid');
     expect(await rowCount(disk, 'people/disk-target')).toBe(0);
 
     await withMemoryFixture(async engine => {

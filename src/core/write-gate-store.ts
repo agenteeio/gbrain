@@ -57,6 +57,20 @@ export async function recordWriteGateReceipt(tx: Exec, input: {
   return rows[0] ? Number(rows[0].id) : null;
 }
 
+/** Read an exact existing receipt without touching its last_seen_at timestamp. */
+export async function findWriteGateReceipt(tx: Exec, input: {
+  targetTable: WriteGateTargetTable; targetId: string | number; assessment: WriteGateAssessment;
+}): Promise<number | null> {
+  if (!recorded(input.assessment)) return null;
+  const rows = await tx.executeRaw<{ id: string }>(
+    `SELECT id::text AS id FROM write_gate_receipts
+     WHERE target_table = $1 AND target_id = $2
+       AND content_hash = $3 AND detector_version = $4
+     ORDER BY id LIMIT 1`,
+    [input.targetTable, String(input.targetId), input.assessment.contentHash, input.assessment.detectorVersion]);
+  return rows[0] ? Number(rows[0].id) : null;
+}
+
 /** Record a page verdict, resolving the live page id by (source_id, slug) inside the caller's transaction. */
 export async function recordPageGateReceipt(tx: Exec, input: {
   slug: string; sourceId: string; assessment: WriteGateAssessment; requestId?: string | null;
