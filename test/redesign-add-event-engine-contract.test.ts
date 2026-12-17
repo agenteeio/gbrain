@@ -86,10 +86,17 @@ describe('addEventEntry acceptance source contracts', () => {
     expect(engineSqlSource).toContain('caused_by_event');
     expect(engineSqlSource).toContain('SELECT id::int AS id, page_id::int AS page_id, date::text AS date, source, summary, detail');
     expect(engineSqlSource).toContain('assessTimelineForGate');
-    expect(engineSqlSource).toContain('findWriteGateReceipt');
+    expect(engineSqlSource).toContain('findTimelineWriteGateReceipt');
     expect(engineSqlSource).toContain('recordWriteGateReceipt');
     expect(engineSqlSource).toContain('gate_receipt_id');
     expect(engineSqlSource).toContain('write_principal_kind');
     expect(engineSqlSource).toContain('write_request_id');
+  });
+
+  test('P6a authorizes the target page through caller source scope and timeline read policy', () => {
+    expect(engineSqlSource).toContain('liveTargetScopeAllows(req.readScope, targetSourceId)');
+    expect(engineSqlSource).toContain('liveTargetReadable(exec, target.id, req.readScope)');
+    expect(engineSqlSource).toContain("timelineOwnerPageAllowed('p', opts)");
+    expect(engineSqlSource).toContain("addEventTargetPage(exec, params.page_slug, targetSourceId, 'update')");
   });
 });

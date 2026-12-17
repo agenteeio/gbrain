@@ -10,7 +10,7 @@
  * `LegacyUnscopedRead`.
  */
 import type {
-  AddEventEntryLiveRequirements, AddEventEntryParams, AddEventEntryResult, AddEventEntryStoredRow,
+  AddEventEntryHold, AddEventEntryLiveRequirements, AddEventEntryParams, AddEventEntryResult, AddEventEntryStoredRow,
   AddEventEntryWriteReceipt, BrainEngine, TimelineBatchInput,
 } from '../engine.ts';
 import type {
@@ -35,7 +35,8 @@ import { schemaVersionSeen } from '../migrate-pending.ts';
 import { folderRestricted, isPrivacyDerivationPrivate, isPrivacyPrivatePage, privacyPartSql } from '../search/private-visibility.ts';
 import { assessTimelineForGate, writeGateRejectedError } from '../write-gate.ts';
 import { derivedGateConfig, derivedGateInput } from '../trust/derived-gate.ts';
-import { findWriteGateReceipt, recordWriteGateReceipt } from '../write-gate-store.ts';
+import { recordWriteGateReceipt } from '../write-gate-store.ts';
+import type { WriteGateAssessment } from '../write-gate.ts';
 import type { WriteTrust } from '../trust/tier.ts';
 
 export async function addTimelineEntry(
@@ -174,7 +175,7 @@ async function validateEventPagePrivacy(
   statuses: Map<number, AddEventPageStatus>,
   target: AddEventPage,
   inputs: Array<{ page: AddEventPage; field: 'source_page_id' | 'event_page_id' | 'cause_page_id' }>,
-): Promise<AddEventEntryResult | null> {
+): Promise<AddEventEntryHold | null> {
   const all = [target, ...inputs.map(input => input.page)];
   const unique = [...new Map(all.map(page => [page.id, page])).values()];
   const restrictedFolder = new Set<number>();
@@ -297,7 +298,7 @@ interface LiveEventReadback extends AddEventEntryStoredRow {
   write_origin: unknown;
 }
 
-function invalidLiveRequirements(requirements: AddEventEntryLiveRequirements | undefined, targetSourceId: string): AddEventEntryResult | null {
+function invalidLiveRequirements(requirements: AddEventEntryLiveRequirements | undefined, targetSourceId: string): AddEventEntryHold | null {
   const scope = requirements?.readScope;
   if (!requirements || requirements.targetSourceId !== targetSourceId
     || requirements.authorizedWriteSourceId !== targetSourceId
@@ -318,12 +319,17 @@ function livePointerScopeAllows(scope: AddEventEntryLiveRequirements['readScope'
   return Array.isArray(allowed) && allowed.includes(sourceId);
 }
 
+function liveTargetScopeAllows(scope: AddEventEntryLiveRequirements['readScope'], sourceId: string): boolean {
+  if (scope.sourceIds && scope.sourceIds.length > 0) return scope.sourceIds.includes(sourceId);
+  return scope.sourceId === sourceId;
+}
+
 async function resolveLiveEvent(
   exec: SqlExecutor,
   engine: BrainEngine,
   params: AddEventEntryParams,
   requirements: AddEventEntryLiveRequirements | undefined,
-): Promise<ResolvedLiveEvent | AddEventEntryResult> {
+): Promise<ResolvedLiveEvent | AddEventEntryHold> {
   const targetSourceId = params.source_id ?? 'default';
   const requirementsHold = invalidLiveRequirements(requirements, targetSourceId);
   if (requirementsHold) return requirementsHold;
@@ -390,6 +396,11 @@ async function resolveLiveEvent(
     ...(causePage ? [{ page: causePage, field: 'cause_page_id' as const }] : []),
   ]);
   if (privacyHold) return privacyHold;
+
+  if (!liveTargetScopeAllows(req.readScope, targetSourceId)
+    || !await liveTargetReadable(exec, target.id, req.readScope)) {
+    return { code: 'private_source_refused', field: 'page_readers', reason: 'The caller cannot read the target page under its current source and page scope.' };
+  }
 
   try {
     if (!livePointerScopeAllows(req.readScope, sourcePage.source_id)
@@ -478,9 +489,7 @@ async function readAndGateLiveEvent(
 
   let gateReceiptId: number | null = null;
   if (assessment.verdict === 'flag') {
-    gateReceiptId = await findWriteGateReceipt(engine, {
-      targetTable: 'timeline_entries', targetId: row.id, assessment,
-    });
+    gateReceiptId = await findTimelineWriteGateReceipt(exec, row.id, assessment);
     if (gateReceiptId === null) {
       gateReceiptId = await recordWriteGateReceipt(engine, {
         targetTable: 'timeline_entries', targetId: row.id, sourceId: resolved.targetSourceId,
@@ -527,6 +536,20 @@ async function addLiveEventEntrySql(
     return existingRowDiffers(livePointerMismatchField(raced, resolved.sourcePage.id, resolved.source));
   }
   return readAndGateLiveEvent(exec, engine, resolved, Number(raced.id), false);
+}
+
+async function findTimelineWriteGateReceipt(
+  exec: SqlExecutor,
+  targetId: number,
+  assessment: WriteGateAssessment,
+): Promise<number | null> {
+  if (assessment.verdict !== 'flag' || assessment.contentHash === null) return null;
+  const [row] = (await exec.run(sqlFragment`
+    SELECT id::int AS id FROM write_gate_receipts
+    WHERE target_table = 'timeline_entries' AND target_id = ${String(targetId)}
+      AND content_hash = ${assessment.contentHash} AND detector_version = ${assessment.detectorVersion}
+    ORDER BY id LIMIT 1`)).rows as Array<{ id: number }>;
+  return row ? Number(row.id) : null;
 }
 
 /** Shared SQL implementation for the fixture-only add_event engine method. */
@@ -734,6 +757,18 @@ async function livePointerReadable(
   const [row] = (await exec.run(sqlFragment`
     SELECT EXISTS (SELECT 1 FROM pages ${pageAlias}
       WHERE ${pageAlias}.id = ${pageId} AND ${timelinePageAllowed(alias, scope, opts)}) AS readable`)).rows;
+  return row?.readable === true;
+}
+
+async function liveTargetReadable(
+  exec: SqlExecutor,
+  pageId: number,
+  readScope: AddEventEntryLiveRequirements['readScope'],
+): Promise<boolean> {
+  const opts = { ...readScope, excludePrivate: true, enforceCallerPageAccess: true };
+  const [row] = (await exec.run(sqlFragment`
+    SELECT EXISTS (SELECT 1 FROM pages p
+      WHERE p.id = ${pageId} AND ${timelineOwnerPageAllowed('p', opts)}) AS readable`)).rows;
   return row?.readable === true;
 }
 
