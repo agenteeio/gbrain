@@ -51,15 +51,25 @@ export async function cliRequestContext(engine: BrainEngine, params: Record<stri
   let sourceImplicit = true;
   const explicit = opOwnsSource(op) ? null : (params.source as string | undefined) ?? null;
   const env = request.routing.source_env ?? undefined;
+  let sourceResolved = false;
   try {
     const resolved = await resolveSourceWithTier(engine, explicit, request.routing.cwd, { env });
+    sourceResolved = true;
     sourceId = resolved.source_id;
     sourceImplicit = resolved.tier !== 'flag' && resolved.tier !== 'env' && resolved.tier !== 'dotfile';
-    localFederated = await localFederatedSourceIds(engine, resolved.source_id, resolved.tier);
-    if (resolved.source_id !== '__all__') {
-      localTimelineProvenance = localFederated ?? await localTimelineProvenanceSourceIds(engine, resolved.source_id);
+    try {
+      localFederated = await localFederatedSourceIds(engine, resolved.source_id, resolved.tier);
+      if (resolved.source_id !== '__all__') {
+        localTimelineProvenance = localFederated ?? await localTimelineProvenanceSourceIds(engine, resolved.source_id);
+      }
+    } catch {
+      // Federation/timeline sets only expand the resolved scalar source. A
+      // role that cannot read sources.config stays scoped to that source.
+      localFederated = undefined;
+      localTimelineProvenance = undefined;
     }
   } catch (err) {
+    if (sourceResolved) throw err;
     if (explicit || err instanceof SourceTargetError) throw err;
     sourceId = undefined;
   }

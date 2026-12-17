@@ -1384,19 +1384,32 @@ export async function makeContext(engine: BrainEngine, params: Record<string, un
   // An op that owns `source` (opOwnsSource) receives it as its own param.
   const explicit = op && opOwnsSource(op) ? null : (params.source as string | undefined) ?? null;
   const { resolveSourceWithTier, localFederatedSourceIds, localTimelineProvenanceSourceIds, SourceTargetError } = await import('../core/source-resolver.ts');
+  let sourceResolved = false;
   try {
     // GBRA-156: the source resolution reads config through the table the connect-time merge already read.
     const { commandStartupConfig, withRequestConfigSnapshot } = await import('../core/config-snapshot.ts');
     await withRequestConfigSnapshot(engine, async () => {
       const resolved = await resolveSourceWithTier(engine, explicit);
+      sourceResolved = true;
       sourceId = resolved.source_id;
       sourceImplicit = resolved.tier !== 'flag' && resolved.tier !== 'env' && resolved.tier !== 'dotfile';
-      localFederated = await localFederatedSourceIds(engine, resolved.source_id, resolved.tier);
-      if (resolved.source_id !== '__all__') {
-        localTimelineProvenance = localFederated ?? await localTimelineProvenanceSourceIds(engine, resolved.source_id);
+      try {
+        localFederated = await localFederatedSourceIds(engine, resolved.source_id, resolved.tier);
+        if (resolved.source_id !== '__all__') {
+          localTimelineProvenance = localFederated ?? await localTimelineProvenanceSourceIds(engine, resolved.source_id);
+        }
+      } catch {
+        // These sets only widen the resolved scalar source. If a DB role can
+        // resolve source ids but cannot read sources.config, keep the target
+        // and omit expansion instead of redirecting the operation to default.
+        localFederated = undefined;
+        localTimelineProvenance = undefined;
       }
     }, commandStartupConfig(engine));
   } catch (err) {
+    // A snapshot teardown error after successful resolution is not an ambient
+    // source-resolution failure and must not clear the resolved target.
+    if (sourceResolved) throw err;
     // #1712: an EXPLICIT --source that fails to resolve (invalid id, or a
     // source that doesn't exist) must error loudly — the blanket swallow
     // turned `--source __all__` and typos into a silent `default` scope,
