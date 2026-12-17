@@ -55,6 +55,7 @@ import {
   parseSourceIdParam,
   readHolders,
   readPolicyOpts,
+  timelineProvenanceScopeOpts,
   validatePageSlug, pageNotFoundError,
 } from './context.ts';
 
@@ -236,7 +237,11 @@ const get_page: Operation = {
     // `content` roughly duplicates compiled_truth + timeline — always emitting
     // it would double every reader's payload for the round-trip minority.
     const timelineEntries = includeTimelineEntries
-      ? await quoteTimelineRows(ctx, page.slug, await stampRowTrust(ctx.engine, 'timeline_entries', await ctx.engine.getTimeline(page.slug, { ...await readPolicyOpts(ctx, { sourceId: page.source_id }), eligibility: readable.eligibility }), e => e.id)) : undefined;
+      ? await quoteTimelineRows(ctx, page.slug, await stampRowTrust(ctx.engine, 'timeline_entries', await ctx.engine.getTimeline(page.slug, {
+        ...await readPolicyOpts(ctx, { sourceId: page.source_id }),
+        ...timelineProvenanceScopeOpts(ctx, sourceOpts),
+        eligibility: readable.eligibility,
+      }), e => e.id)) : undefined;
     // Read-only, over the same visibility-filtered body the reader gets.
     const lineGrammar = p.grammar_diagnostics !== true ? undefined : await (await import('../line-grammar-report.ts')).grammarDiagnosticsForPage(ctx.engine, page, visibleBody);
     const quarantined = readQuarantined(ctx, page, p.include_quarantined === true); // #6259

@@ -25,7 +25,7 @@ import { encodeDeepResearchId } from '../deep-research-id.ts';
 import { isSearchMode } from '../search/mode.ts';
 import { stampEvidence, type EvidenceOpts } from '../search/evidence.ts';
 import { captureEvalCandidate, isEvalCaptureEnabled, isEvalScrubEnabled } from '../eval-capture.ts';
-import type { SearchResult, HybridSearchMeta, PageReadScope, PageReadPolicy } from '../types.ts';
+import type { SearchResult, HybridSearchMeta, PageReadScope, PageReadPolicy, TimelineProvenanceScope } from '../types.ts';
 import { ownerWidened, resolveExcludePrivatePages, isPrivatePage } from '../search/private-visibility.ts';
 import { assertMemberPageWriter, assertScopePageWriter } from '../access/member-facts.ts';
 import { pageNotVisibleError, remoteTargetHidden } from '../persistence/page-visibility.ts';
@@ -1021,6 +1021,42 @@ export function federatedSearchScope(
     return { sourceIds: ctx.localFederatedSourceIds };
   }
   return scope;
+}
+
+/**
+ * Resolve the full admitted read scope for timeline page pointers before the
+ * operation narrows its owner-page target. `admittedTarget` is already
+ * authorized by the operation's source resolver; adding it preserves explicit
+ * reads without letting a tool argument manufacture a provenance grant.
+ */
+export function timelineProvenanceScopeOpts(
+  ctx: OperationContext,
+  admittedTarget?: { sourceId?: string; sourceIds?: string[] },
+): TimelineProvenanceScope {
+  if (ctx.remote === false && ctx.sourceId === ALL_SOURCES) {
+    return { provenanceUnscoped: true, enforceCallerPageAccess: false };
+  }
+  const resolved = federatedSearchScope(ctx);
+  const ids = resolved.sourceIds !== undefined
+    ? [...resolved.sourceIds]
+    : resolved.sourceId !== undefined
+      ? [resolved.sourceId]
+      : undefined;
+  if (ids === undefined) {
+    const admittedIds = [
+      ...(admittedTarget?.sourceId === undefined ? [] : [admittedTarget.sourceId]),
+      ...(admittedTarget?.sourceIds ?? []),
+    ];
+    if (ctx.remote === false) return { provenanceUnscoped: true, enforceCallerPageAccess: false };
+    return {
+      ...(admittedIds.length ? { provenanceSourceIds: [...new Set(admittedIds)] } : {}),
+      enforceCallerPageAccess: true,
+    };
+  }
+  const combined = new Set(ids);
+  if (admittedTarget?.sourceId !== undefined) combined.add(admittedTarget.sourceId);
+  for (const id of admittedTarget?.sourceIds ?? []) combined.add(id);
+  return { provenanceSourceIds: [...combined], enforceCallerPageAccess: ctx.remote !== false };
 }
 
 /**

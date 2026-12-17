@@ -44,6 +44,7 @@ import { __resetHotMemoryCacheForTests } from '../src/core/facts/meta-hook.ts';
 import { importFromContent } from '../src/core/import-file.ts';
 import { FACTS_FENCE_BEGIN, FACTS_FENCE_END } from '../src/core/facts-fence.ts';
 import type { GBrainConfig } from '../src/core/config.ts';
+import { proactiveEligibility } from '../src/core/eligibility/registry.ts';
 
 let engine: PGLiteEngine;
 const HOUR = 60 * 60 * 1000;
@@ -308,6 +309,39 @@ describe('page edits (brains that record a change by editing pages)', () => {
     const viaEntry = await prompt('Draft a reply to Alice Example', 'te2');
     expect(viaEntry!.items.map((i) => i.id)).toEqual([`Et${id}`]);
     expect(viaEntry!.text).toContain(`- [Et${id}] ${day} · timeline: [unverified origin · legacy] “Pricing review moved to Tuesday — same time” → \`people/alice-example\``);
+  });
+
+  test('filters hidden pointers and flagged rows before selecting the latest timeline item', async () => {
+    await page('notes/private-timeline-input', 'note', 'Private timeline input', { frontmatter: { visibility: 'private' } });
+    const [{ id: ownerId }] = await engine.executeRaw<{ id: number }>(
+      `SELECT id FROM pages WHERE source_id = 'default' AND slug = 'people/alice-example'`);
+    const [{ id: privateInputId }] = await engine.executeRaw<{ id: number }>(
+      `SELECT id FROM pages WHERE source_id = 'default' AND slug = 'notes/private-timeline-input'`);
+    const [{ id: visibleId }] = await engine.executeRaw<{ id: number }>(`INSERT INTO timeline_entries
+      (page_id, date, source, summary, detail, created_at)
+      VALUES ($1, CURRENT_DATE, 'test', 'VISIBLE_TIMELINE_FALLBACK', '', CURRENT_TIMESTAMP - interval '1 minute') RETURNING id`, [ownerId]);
+    const [{ id: privateId }] = await engine.executeRaw<{ id: number }>(`INSERT INTO timeline_entries
+      (page_id, date, source, summary, detail, source_page_id, created_at)
+      VALUES ($1, CURRENT_DATE, 'test', 'HIDDEN_PRIVATE_POINTER_TIMELINE', '', $2, CURRENT_TIMESTAMP - interval '30 seconds') RETURNING id`, [ownerId, privateInputId]);
+    const [{ id: flaggedId }] = await engine.executeRaw<{ id: number }>(`INSERT INTO timeline_entries
+      (page_id, date, source, summary, detail, trust_tier, created_at)
+      VALUES ($1, CURRENT_DATE, 'test', 'HIDDEN_FLAGGED_TIMELINE', '', 'agent_written', CURRENT_TIMESTAMP) RETURNING id`, [ownerId]);
+    await engine.executeRaw(`INSERT INTO write_gate_receipts
+      (target_table, target_id, source_id, content_hash, tier, detector_version, verdict, reason_families)
+      VALUES ('timeline_entries', $1::text, 'default', 'brief-timeline-flag', 'agent_written', 2, 'flag', ARRAY['standing_instruction']::text[])`, [flaggedId]);
+    await engine.setConfig('trust.agent_activation', 'suppress');
+
+    const eligibility = await proactiveEligibility({ engine }, 'hook.user_prompt');
+    const brief = await turnBrief(engine, {
+      sourceId: 'default', prompt: 'Draft a reply to Alice Example', sessionId: 'timeline-pointer-brief',
+      eligibility, clock: clock(),
+    });
+
+    expect(brief!.items.map(item => item.id)).toEqual([`Et${visibleId}`]);
+    expect(brief!.text).toContain('VISIBLE_TIMELINE_FALLBACK');
+    expect(brief!.text).not.toContain('HIDDEN_PRIVATE_POINTER_TIMELINE');
+    expect(brief!.text).not.toContain('HIDDEN_FLAGGED_TIMELINE');
+    expect(privateId).not.toBe(visibleId);
   });
 
   test('an edit and a fact with the same content dedupe to the fact; different content keeps both', async () => {

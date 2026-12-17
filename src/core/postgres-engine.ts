@@ -2060,11 +2060,11 @@ export class PostgresEngine implements BrainEngine {
     return timelineImpl.getSince(unscopedExecutor(this.engineSql, 'timeline: unscoped on master (EO4 inventory)'), date, opts);
   }
 
-  async getOnThisDay(opts?: PageReadScope & { date?: string; limit?: number }): Promise<ChronicleTimelineRow[]> {
+  async getOnThisDay(opts?: ChronicleTimelineOpts & { date?: string }): Promise<ChronicleTimelineRow[]> {
     return timelineImpl.getOnThisDay(unscopedExecutor(this.engineSql, 'timeline: unscoped on master (EO4 inventory)'), opts);
   }
 
-  async getLastSeen(entitySlug: string, opts?: PageReadScope & { asof?: string }): Promise<LastSeenResult> {
+  async getLastSeen(entitySlug: string, opts?: ChronicleTimelineOpts & { asof?: string }): Promise<LastSeenResult> {
     return timelineImpl.getLastSeen(unscopedExecutor(this.engineSql, 'timeline: unscoped on master (EO4 inventory)'), entitySlug, opts);
   }
 

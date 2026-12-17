@@ -36,7 +36,7 @@ export const OP_READ_TRUST: Readonly<Record<string, ReadTrustHandling>> = {
   find_orphans: 'labeled', traverse_graph: 'labeled', get_links: 'labeled', get_backlinks: 'labeled', rank_entities: 'labeled',
   wanted_pages: 'labeled', get_tags: 'labeled', get_ingest_log: 'labeled',
   chronicle_day: 'labeled', chronicle_on_this_day: 'labeled', chronicle_since: 'labeled', chronicle_last_seen: 'labeled',
-  ontology_get: 'labeled', ontology_dimensions: 'labeled', ontology_conflicts: 'labeled', volunteer_chronicle: 'labeled',
+  ontology_get: 'labeled', ontology_dimensions: 'labeled', ontology_conflicts: 'labeled', volunteer_chronicle: 'filtered',
   extraction_pending: 'labeled', entity_identity_list: 'labeled', find_contradictions: 'filtered',
   storage_find: 'labeled', storage_get: 'labeled', storage_list: 'labeled', reveal_secret: 'labeled',
   find_experts: 'labeled', find_trajectory: 'labeled', takes_scorecard: 'labeled', takes_calibration: 'labeled',
@@ -86,6 +86,7 @@ export const PROACTIVE_SURFACES = {
   retrieval_reflex: 'src/core/context/retrieval-reflex.ts',
   core_delivery: 'src/core/core-memory.ts',
   hot_memory: 'src/core/facts/meta-hook.ts',
+  volunteer_chronicle: 'src/core/ops/chronicle.ts',
 } as const;
 export type ProactiveSurface = keyof typeof PROACTIVE_SURFACES;
 

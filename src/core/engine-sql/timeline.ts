@@ -11,19 +11,19 @@
  */
 import type { AddEventEntryParams, AddEventEntryResult, BrainEngine, TimelineBatchInput } from '../engine.ts';
 import type {
-  PageReadScope,
+  PageReadScope, TimelineProvenanceScope,
   TimelineEntry, TimelineInput, TimelineOpts,
   ChronicleTimelineRow, ChronicleTimelineOpts, LastSeenResult,
 } from '../types.ts';
 import { executeRawJsonb } from '../sql-query.ts';
 import { sanitizeForJsonb, buildTimelineRows } from '../batch-rows.ts';
 import { finalizeLastSeen } from '../chronicle/last-seen.ts';
-import { privatePagesFilterForCaller, privateTimelineEventFilterForCaller } from '../search/private-visibility.ts';
+import { callerAccessAllowedSql, privatePagesFilterForCaller, privateTimelineEventFilterForCaller } from '../search/private-visibility.ts';
 import { PageMissingError } from '../engine-errors.ts';
 import type { SqlExecutor } from './executor.ts';
 import type { LegacyUnscopedRead } from './brands.ts';
-import { projectionEligibleSql } from '../eligibility/sql.ts';
-import { sqlFragment, trustedSql } from './fragment.ts';
+import { pageEligibleSql, projectionEligibleSql } from '../eligibility/sql.ts';
+import { sqlFragment, trustedSql, type SqlFragment } from './fragment.ts';
 import { isCalendarDate } from '../link-validity.ts';
 import { NOBODY, normalizeReaders } from '../access/principals.ts';
 import { validQualifiedRuleId } from '../access/folder-rules.ts';
@@ -353,12 +353,7 @@ export async function getTimeline(exec: LegacyUnscopedRead, slug: string, opts?:
     // federated arm unions entries across every same-slug page in the grant.
     // (PGLite builds the equivalent via its dynamic where[]/params[] array —
     // different idiom by design, same behavior; lockstep is on result, not builder.)
-    const sourceCond =
-      opts?.sourceIds && opts.sourceIds.length > 0
-        ? sqlFragment`AND p.source_id = ANY(${opts.sourceIds}::text[])`
-        : opts?.sourceId
-          ? sqlFragment`AND p.source_id = ${opts.sourceId}`
-          : sqlFragment``;
+    const sourceCond = timelineSourceCond('p', opts);
     const afterCond = opts?.after ? sqlFragment`AND te.date >= ${opts.after}::date` : sqlFragment``;
     const beforeCond = opts?.before ? sqlFragment`AND te.date <= ${opts.before}::date` : sqlFragment``;
     // Cat7-1: no index leads with slug, so an unscoped `p.slug = $1` scans all
@@ -373,8 +368,10 @@ export async function getTimeline(exec: LegacyUnscopedRead, slug: string, opts?:
     const rows = (await exec.run(sqlFragment`
       SELECT te.* FROM ${pagesJoin}
       WHERE p.slug = ${slug} ${sourceCond} ${afterCond} ${beforeCond}
-        ${opts?.excludePrivate ? trustedSql(`AND ${privatePagesFilterForCaller('p')}
-          AND ${privateTimelineEventFilterForCaller('te')}`) : sqlFragment``}${opts?.eligibility ? sqlFragment` AND ${trustedSql(projectionEligibleSql('timeline_entries', 'te', opts.eligibility))}` : sqlFragment``}
+        AND ${timelineOwnerPageAllowed('p', opts)}
+        ${timelinePointerChecks(opts)}
+        ${opts?.excludePrivate ? trustedSql(`AND ${privateTimelineEventFilterForCaller('te')}`) : sqlFragment``}
+        ${opts?.eligibility ? sqlFragment` AND ${trustedSql(projectionEligibleSql('timeline_entries', 'te', opts.eligibility))}` : sqlFragment``}
       ORDER BY te.date DESC, te.id DESC LIMIT ${limit}`)).rows;
     return rows as unknown as TimelineEntry[];
   }
@@ -386,15 +383,90 @@ export async function getTimeline(exec: LegacyUnscopedRead, slug: string, opts?:
   // doctor); order by COALESCE(event effective_date, date) for intra-day
   // sequence. Source scope: federated sourceIds[] > scalar sourceId > unscoped.
   // ep=true: the ep LEFT JOIN carries the same scope so out-of-scope event fields null out (#2200 origin-join shape).
-function chronicleSourceCond(opts?: PageReadScope, ep = false) {
-    const privacy = opts?.excludePrivate && !ep
-      ? trustedSql(`AND ${privatePagesFilterForCaller('p')} AND ${privateTimelineEventFilterForCaller('te')}`)
+const TIMELINE_PAGE_ALIASES = {
+  p: 'p',
+  ep: 'ep',
+  provenance_source: 'provenance_source',
+  provenance_event: 'provenance_event',
+} as const;
+type TimelinePageAlias = keyof typeof TIMELINE_PAGE_ALIASES;
+
+const TIMELINE_SOURCE_COLUMNS = {
+  p: 'p.source_id',
+  ep: 'ep.source_id',
+  provenance_source: 'provenance_source.source_id',
+  provenance_event: 'provenance_event.source_id',
+} as const;
+
+const TIMELINE_POINTER_COLUMNS = {
+  source_page_id: 'source_page_id',
+  caused_by_event: 'caused_by_event',
+  event_page_id: 'event_page_id',
+} as const;
+
+function timelineSourceCond(alias: TimelinePageAlias, opts?: PageReadScope): SqlFragment {
+  const sourceIds = opts?.sourceIds;
+  const sourceId = opts?.sourceId;
+  const column = trustedSql(TIMELINE_SOURCE_COLUMNS[alias]);
+  if (sourceIds && sourceIds.length > 0) return sqlFragment`AND ${column} = ANY(${sourceIds}::text[])`;
+  if (sourceId) return sqlFragment`AND ${column} = ${sourceId}`;
+  if (sourceIds !== undefined) return sqlFragment`AND FALSE`;
+  return sqlFragment``;
+}
+
+/** A page is in the resolved caller scope and remains readable at query time. */
+function timelinePageAllowed(alias: TimelinePageAlias, scope: PageReadScope | undefined, opts?: TimelineProvenanceScope & PageReadScope): SqlFragment {
+  const pageAlias = trustedSql(TIMELINE_PAGE_ALIASES[alias]);
+  const sourceCond = timelineSourceCond(alias, scope);
+  const accessCond = opts?.excludePrivate
+    ? trustedSql(`AND ${privatePagesFilterForCaller(alias)}`)
+    : opts?.enforceCallerPageAccess
+      ? trustedSql(`AND ${callerAccessAllowedSql(TIMELINE_PAGE_ALIASES[alias])}`)
       : sqlFragment``;
-    if (opts?.sourceIds && opts.sourceIds.length > 0)
-      return ep ? sqlFragment`AND ep.source_id = ANY(${opts.sourceIds}::text[])` : sqlFragment`AND p.source_id = ANY(${opts.sourceIds}::text[]) ${privacy}`;
-    if (opts?.sourceId) return ep ? sqlFragment`AND ep.source_id = ${opts.sourceId}` : sqlFragment`AND p.source_id = ${opts.sourceId} ${privacy}`;
-    return privacy;
+  const eligibleCond = opts?.eligibility ? trustedSql(`AND ${pageEligibleSql(TIMELINE_PAGE_ALIASES[alias], opts.eligibility)}`) : sqlFragment``;
+  return sqlFragment`${pageAlias}.deleted_at IS NULL
+    AND EXISTS (SELECT 1 FROM sources live_source WHERE live_source.id = ${pageAlias}.source_id AND live_source.archived IS NOT TRUE)
+    ${sourceCond} ${accessCond} ${eligibleCond}`;
+}
+
+function timelineOwnerPageAllowed(alias: 'p', opts?: TimelineProvenanceScope & PageReadScope): SqlFragment {
+  return timelinePageAllowed(alias, opts, opts);
+}
+
+/** The pointer grant is independent of the owner page's target scope. */
+function timelineProvenanceScope(opts?: TimelineProvenanceScope & PageReadScope): PageReadScope | undefined {
+  if (opts?.provenanceUnscoped === true) return undefined;
+  if (opts?.provenanceSourceIds !== undefined) return { sourceIds: opts.provenanceSourceIds };
+  if (opts?.provenanceSourceId !== undefined) return { sourceId: opts.provenanceSourceId };
+  return opts;
+}
+
+/** Withhold the whole projection when any stored page pointer is no longer readable. */
+function timelinePointerChecks(opts?: TimelineProvenanceScope & PageReadScope): SqlFragment {
+  const scope = timelineProvenanceScope(opts);
+  const pointer = (column: keyof typeof TIMELINE_POINTER_COLUMNS, alias: 'provenance_source' | 'provenance_event') => {
+    const pointerColumn = trustedSql(TIMELINE_POINTER_COLUMNS[column]);
+    const pageAlias = trustedSql(TIMELINE_PAGE_ALIASES[alias]);
+    return sqlFragment`
+    AND (te.${pointerColumn} IS NULL OR EXISTS (
+      SELECT 1 FROM pages ${pageAlias}
+      WHERE ${pageAlias}.id = te.${pointerColumn}
+        AND ${timelinePageAllowed(alias, scope, opts)}
+    ))`;
+  };
+  return sqlFragment`${pointer('source_page_id', 'provenance_source')}
+    ${pointer('caused_by_event', 'provenance_event')}
+    ${pointer('event_page_id', 'provenance_event')}`;
+}
+
+function chronicleSourceCond(opts?: ChronicleTimelineOpts, ep = false) {
+  if (ep) {
+    const scope = timelineProvenanceScope(opts);
+    return sqlFragment`AND ${timelinePageAllowed('ep', scope, opts)}`;
   }
+  return sqlFragment`${timelineSourceCond('p', opts)}
+    ${opts?.excludePrivate ? trustedSql(`AND ${privatePagesFilterForCaller('p')} AND ${privateTimelineEventFilterForCaller('te')}`) : sqlFragment``}`;
+}
 
 
 export async function getTimelineForDate(exec: LegacyUnscopedRead, date: string, opts?: ChronicleTimelineOpts): Promise<ChronicleTimelineRow[]> {
@@ -414,6 +486,9 @@ export async function getTimelineForDate(exec: LegacyUnscopedRead, date: string,
       WHERE te.date >= ${lower} AND te.date <= ${upper}
         AND (te.event_page_id IS NULL OR ep.deleted_at IS NULL)
         ${chronicleSourceCond(opts)}
+        AND ${timelineOwnerPageAllowed('p', opts)}
+        ${timelinePointerChecks(opts)}
+        ${opts?.eligibility ? sqlFragment`AND ${trustedSql(projectionEligibleSql('timeline_entries', 'te', opts.eligibility))}` : sqlFragment``}
       ORDER BY COALESCE(ep.effective_date, te.date::timestamptz) ASC, te.id ASC
       LIMIT ${limit}`)).rows;
     return rows as unknown as ChronicleTimelineRow[];
@@ -436,13 +511,16 @@ export async function getSince(exec: LegacyUnscopedRead, date: string, opts?: Ch
         AND (te.event_page_id IS NULL OR ep.deleted_at IS NULL)
         ${kindCond}
         ${chronicleSourceCond(opts)}
+        AND ${timelineOwnerPageAllowed('p', opts)}
+        ${timelinePointerChecks(opts)}
+        ${opts?.eligibility ? sqlFragment`AND ${trustedSql(projectionEligibleSql('timeline_entries', 'te', opts.eligibility))}` : sqlFragment``}
       ORDER BY COALESCE(ep.effective_date, te.date::timestamptz) ASC, te.id ASC
       LIMIT ${limit}`)).rows;
     return rows as unknown as ChronicleTimelineRow[];
   }
 
 
-export async function getOnThisDay(exec: LegacyUnscopedRead, opts?: PageReadScope & { date?: string; limit?: number }): Promise<ChronicleTimelineRow[]> {
+export async function getOnThisDay(exec: LegacyUnscopedRead, opts?: ChronicleTimelineOpts & { date?: string }): Promise<ChronicleTimelineRow[]> {
     const limit = opts?.limit ?? 50;
     const target = opts?.date ? sqlFragment`${opts.date}::date` : sqlFragment`current_date`;
     const rows = (await exec.run(sqlFragment`
@@ -459,13 +537,16 @@ export async function getOnThisDay(exec: LegacyUnscopedRead, opts?: PageReadScop
         AND te.date < ${target}
         AND (te.event_page_id IS NULL OR ep.deleted_at IS NULL)
         ${chronicleSourceCond(opts)}
+        AND ${timelineOwnerPageAllowed('p', opts)}
+        ${timelinePointerChecks(opts)}
+        ${opts?.eligibility ? sqlFragment`AND ${trustedSql(projectionEligibleSql('timeline_entries', 'te', opts.eligibility))}` : sqlFragment``}
       ORDER BY te.date DESC, te.id ASC
       LIMIT ${limit}`)).rows;
     return rows as unknown as ChronicleTimelineRow[];
   }
 
 
-export async function getLastSeen(exec: LegacyUnscopedRead, entitySlug: string, opts?: PageReadScope & { asof?: string }): Promise<LastSeenResult> {
+export async function getLastSeen(exec: LegacyUnscopedRead, entitySlug: string, opts?: ChronicleTimelineOpts & { asof?: string }): Promise<LastSeenResult> {
     // "Seen" = the entity's own page has a timeline row, OR an event's `who`
     // array references the entity: the exact slug, or a wikilink to exactly
     // that slug ([[slug]] / [[slug|label]]). Never a substring — a slug that
@@ -487,6 +568,10 @@ export async function getLastSeen(exec: LegacyUnscopedRead, entitySlug: string, 
       LEFT JOIN pages ep ON ep.id = te.event_page_id ${chronicleSourceCond(opts, true)}
       WHERE (te.event_page_id IS NULL OR ep.deleted_at IS NULL)
         AND te.date <= ${seenThrough}
+        ${chronicleSourceCond(opts)}
+        AND ${timelineOwnerPageAllowed('p', opts)}
+        ${timelinePointerChecks(opts)}
+        ${opts?.eligibility ? sqlFragment`AND ${trustedSql(projectionEligibleSql('timeline_entries', 'te', opts.eligibility))}` : sqlFragment``}
         AND (
           p.slug = ${entitySlug}
           OR (ep.id IS NOT NULL AND EXISTS (
@@ -499,7 +584,6 @@ export async function getLastSeen(exec: LegacyUnscopedRead, entitySlug: string, 
                OR w.name LIKE ${'%[[' + likeSlug + '|%'} ESCAPE '\\'
           ))
         )
-        ${chronicleSourceCond(opts)}
       ORDER BY te.date DESC, COALESCE(ep.effective_date, te.date::timestamptz) DESC, te.id DESC
       LIMIT 1`)).rows;
     const row = rows[0] as { last_date?: string; last_event_slug?: string } | undefined;

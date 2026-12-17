@@ -419,6 +419,20 @@ export interface PageReadScope {
   suppressFlagged?: boolean;
 }
 
+/** Internal timeline-only scope for validating every page pointer on a row. */
+export interface TimelineProvenanceScope {
+  /** Resolved by the operation layer from the caller grant; never a tool argument. */
+  provenanceSourceId?: string;
+  /** Resolved by the operation layer from the caller grant; an empty list denies all provenance pages. */
+  provenanceSourceIds?: string[];
+  /** Trusted local all-source reads keep their unrestricted provenance when the owner target is narrowed. */
+  provenanceUnscoped?: boolean;
+  /** Enforce the caller's current page readers and folder rules on all linked pages. */
+  enforceCallerPageAccess?: boolean;
+  /** Optional row and linked-page eligibility used by proactive surfaces. */
+  eligibility?: import('./eligibility/policy.ts').ReadEligibility;
+}
+
 export interface PageReadPolicy extends PageReadScope {
   /** Undefined is unrestricted; an empty list permits no holders. */
   takesHoldersAllowList?: string[];
@@ -1766,10 +1780,9 @@ export interface TimelineInput {
   detail?: string;
 }
 
-export interface TimelineOpts extends PageReadScope {
+export interface TimelineOpts extends PageReadScope, TimelineProvenanceScope {
   limit?: number;
   /** #5575 read eligibility (eligibility/sql.ts) for read ops. */
-  eligibility?: import('./eligibility/policy.ts').ReadEligibility;
   after?: string;
   before?: string;
   /**
@@ -1805,7 +1818,7 @@ export interface ChronicleTimelineRow {
   trust_tier: string | null;  // the row's stored tier (GST-687: below the owner's, quoted for an agent reader)
 }
 
-export interface ChronicleTimelineOpts extends PageReadScope {
+export interface ChronicleTimelineOpts extends PageReadScope, TimelineProvenanceScope {
   /** getTimelineForDate: expand to the ISO week (Mon–Sun) containing `date`. */
   week?: boolean;
   /** getSince: filter event projections by `event.kind`. */

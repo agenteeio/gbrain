@@ -17,12 +17,13 @@ import type { OperationContext } from '../src/core/ops/contract.ts';
 import { asOwner } from './helpers/owner-tier.ts';
 
 let engine: PGLiteEngine;
-const ctxOf = (remote: boolean) => ({
+const ctxOf = (remote: boolean, allowedSources?: string[]) => ({
   engine, remote, sourceId: 'default', config: { engine: 'pglite' },
+  ...(allowedSources ? { auth: { token: 'test', clientId: 'timeline-test', scopes: ['read'], sourceId: 'default', allowedSources } } : {}),
   logger: { info() {}, warn() {}, error() {} },
 }) as unknown as OperationContext;
-const call = (name: string, remote: boolean, params: Record<string, unknown>) =>
-  operationsByName[name]!.handler(ctxOf(remote), params) as Promise<Record<string, unknown>>;
+const call = (name: string, remote: boolean, params: Record<string, unknown>, allowedSources?: string[]) =>
+  operationsByName[name]!.handler(ctxOf(remote, allowedSources), params) as Promise<Record<string, unknown>>;
 
 beforeAll(async () => {
   engine = new PGLiteEngine();
@@ -66,5 +67,32 @@ describe('#5709 get_page include_timeline_entries', () => {
     await importFromContent(engine, 'notes/secret', '---\ntype: note\ntitle: Secret\nvisibility: private\n---\n\nHidden.\n', { noEmbed: true });
     await engine.addTimelineEntry('notes/secret', { date: '2026-09-02', source: 'note', summary: 'Private row' });
     await expect(call('get_page', true, { slug: 'notes/secret', include_timeline_entries: true })).rejects.toMatchObject({ code: 'page_not_found' });
+  });
+
+  test('timeline expansion and get_timeline validate a cross-source pointer against the full grant', async () => {
+    await engine.executeRaw("INSERT INTO sources (id, name) VALUES ('timeline-other', 'timeline-other') ON CONFLICT (id) DO NOTHING");
+    const eventPage = await engine.putPage('events/foreign-pointer', {
+      type: 'event', title: 'Foreign pointer', compiled_truth: 'Visible to the broader grant.',
+    }, { sourceId: 'timeline-other' });
+    const owner = await engine.getPage('notes/example', { sourceId: 'default' });
+    if (!owner) throw new Error('timeline_owner_missing');
+    const inserted = await engine.executeRaw<{ id: number }>(`INSERT INTO timeline_entries
+      (page_id, date, source, summary, detail, event_page_id)
+      VALUES ($1, '2026-09-20', 'fixture', 'CROSS_SOURCE_POINTER_SENTINEL', '', $2) RETURNING id`, [owner.id, eventPage.id]);
+    const id = Number(inserted[0]?.id);
+
+    const broadPage = await call('get_page', true, {
+      slug: 'notes/example', source_id: 'default', include_timeline_entries: true,
+    }, ['default', 'timeline-other']);
+    const broadRows = await call('get_timeline', true, { slug: 'notes/example', source_id: 'default' }, ['default', 'timeline-other']);
+    expect((broadPage.timeline_entries as Array<{ id: number }>).some(row => Number(row.id) === id)).toBe(true);
+    expect((broadRows as unknown as Array<{ id: number }>).some(row => Number(row.id) === id)).toBe(true);
+
+    const narrowPage = await call('get_page', true, {
+      slug: 'notes/example', source_id: 'default', include_timeline_entries: true,
+    }, ['default']);
+    const narrowRows = await call('get_timeline', true, { slug: 'notes/example', source_id: 'default' }, ['default']);
+    expect((narrowPage.timeline_entries as Array<{ id: number }>).some(row => Number(row.id) === id)).toBe(false);
+    expect((narrowRows as unknown as Array<{ id: number }>).some(row => Number(row.id) === id)).toBe(false);
   });
 });

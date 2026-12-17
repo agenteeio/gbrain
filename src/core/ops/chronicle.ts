@@ -9,7 +9,9 @@
 
 import type { Operation, OperationContext } from './contract.ts';
 import type { ChronicleTimelineRow, OntologyValue } from '../types.ts';
-import { readPolicyOpts, requireWritablePage, sourceScopeOpts } from './context.ts';
+import { MIN_TRUST_PARAM } from '../eligibility/policy.ts';
+import { proactiveEligibility } from '../eligibility/registry.ts';
+import { readPolicyOpts, requireWritablePage, sourceScopeOpts, timelineProvenanceScopeOpts } from './context.ts';
 import { withFolderRestricted, worldOnlyFacts } from '../search/private-visibility.ts';
 import { invalidParam } from './op-fix.ts';
 import { quoteTimelineRows } from './timeline-quote.ts';
@@ -79,6 +81,7 @@ const chronicle_day: Operation = {
       week: p.week === true,
       limit: typeof p.limit === 'number' ? p.limit : undefined,
       ...await readPolicyOpts(ctx),
+      ...timelineProvenanceScopeOpts(ctx),
     }));
     if (p.narrative === true) {
       const { renderTimelineNarrative } = await import('../chronicle/narrative.ts');
@@ -106,6 +109,7 @@ const chronicle_on_this_day: Operation = {
     date: typeof p.date === 'string' ? p.date : undefined,
     limit: typeof p.limit === 'number' ? p.limit : undefined,
     ...await readPolicyOpts(ctx),
+    ...timelineProvenanceScopeOpts(ctx),
   })),
   cliHints: { name: 'on-this-day' },
 };
@@ -129,6 +133,7 @@ const chronicle_since: Operation = {
       kind: typeof p.kind !== 'string' ? undefined : ctx.remote === false ? p.kind : unquoteAnyTranscriptText(p.kind),
       limit: typeof p.limit === 'number' ? p.limit : undefined,
       ...await readPolicyOpts(ctx),
+      ...timelineProvenanceScopeOpts(ctx),
     }));
   },
   cliHints: { name: 'since', positional: ['date'] },
@@ -151,6 +156,7 @@ const chronicle_last_seen: Operation = {
     const res = await ctx.engine.getLastSeen(String(p.entity), {
       asof: typeof p.asof === 'string' ? p.asof : undefined,
       ...await readPolicyOpts(ctx),
+      ...timelineProvenanceScopeOpts(ctx),
     });
     // Fail-closed diary redaction: when the evidence is a life/diary event
     // (or a life/diary page is queried AS the entity), remote callers get
@@ -329,6 +335,7 @@ const volunteer_chronicle: Operation = {
     days: { type: 'number', description: 'Recent-timeline lookback in days (default 7).' },
     entities: { type: 'string', description: 'Comma-separated entity slugs to resolve ontology for.' },
     limit: { type: 'number', description: 'Max timeline rows (default 50).' },
+    min_trust: MIN_TRUST_PARAM,
   },
   handler: async (ctx, p) => {
     const { loadChronicleContext } = await import('../context/chronicle-context.ts');
@@ -341,6 +348,8 @@ const volunteer_chronicle: Operation = {
       limit: typeof p.limit === 'number' ? p.limit : undefined,
       remote: ctx.remote !== false,
       ...await readPolicyOpts(ctx),
+      ...timelineProvenanceScopeOpts(ctx),
+      eligibility: await proactiveEligibility(ctx, 'volunteer_chronicle', { minTrust: p.min_trust }),
     });
     // Same fail-closed diary redaction as the timeline reads: the loader
     // redacts diary-sourced ONTOLOGY; the recent timeline is redacted here.

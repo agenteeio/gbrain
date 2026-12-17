@@ -52,6 +52,8 @@ const TEST_ONLY_COLUMN_DDL = [
   'ALTER TABLE facts ADD COLUMN IF NOT EXISTS claim_period TEXT',
   'ALTER TABLE timeline_entries ADD COLUMN IF NOT EXISTS event_page_id INTEGER',
   'ALTER TABLE timeline_entries ADD COLUMN IF NOT EXISTS source_page_id INTEGER',
+  'ALTER TABLE timeline_entries ADD COLUMN IF NOT EXISTS caused_by_event INTEGER',
+  "ALTER TABLE timeline_entries ADD COLUMN IF NOT EXISTS trust_tier TEXT NOT NULL DEFAULT 'human_written'",
 ];
 
 beforeAll(async () => {
@@ -102,12 +104,13 @@ async function insertDbPage(input: {
   title?: string;
   body?: string;
   visibility?: 'world' | 'private';
+  sourceId?: string;
 }): Promise<number> {
   if (!pglite) throw new Error('pglite_test_engine_not_ready');
   const rows = (await pglite.query<{ id: number | string }>(`INSERT INTO pages
     (source_id, slug, type, title, compiled_truth, frontmatter, created_at, updated_at)
-    VALUES ('default', $1, $2, $3, $4, $5::text::jsonb, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')
-    RETURNING id`, [input.slug, input.type ?? 'note', input.title ?? input.slug, input.body ?? '',
+    VALUES ($1, $2, $3, $4, $5, $6::text::jsonb, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')
+    RETURNING id`, [input.sourceId ?? 'default', input.slug, input.type ?? 'note', input.title ?? input.slug, input.body ?? '',
     JSON.stringify({ visibility: input.visibility ?? 'world' })])).rows;
   const id = Number(rows[0]?.id);
   if (!Number.isSafeInteger(id) || id < 1) throw new Error(`pglite_page_insert_failed:${input.slug}`);
@@ -141,13 +144,16 @@ async function insertDbTimeline(input: {
   pageId: number;
   eventPageId: number | null;
   sourcePageId?: number | null;
+  causedByEvent?: number | null;
+  date?: string;
   summary: string;
 }): Promise<number> {
   if (!pglite) throw new Error('pglite_test_engine_not_ready');
   const rows = (await pglite.query<{ id: number | string }>(`INSERT INTO timeline_entries
-    (page_id, date, source, summary, detail, event_page_id, source_page_id)
-    VALUES ($1, '2025-02-01', 'fixture', $2, '', $3, $4)
-    RETURNING id`, [input.pageId, input.summary, input.eventPageId, input.sourcePageId ?? null])).rows;
+    (page_id, date, source, summary, detail, event_page_id, source_page_id, caused_by_event)
+    VALUES ($1, $2::date, 'fixture', $3, '', $4, $5, $6)
+    RETURNING id`, [input.pageId, input.date ?? '2025-02-01', input.summary, input.eventPageId,
+    input.sourcePageId ?? null, input.causedByEvent ?? null])).rows;
   const id = Number(rows[0]?.id);
   if (!Number.isSafeInteger(id) || id < 1) throw new Error('pglite_timeline_insert_failed');
   return id;
@@ -229,6 +235,61 @@ describe('read-only summary preview v4', () => {
     equal(pageId > 0, true, 'PGLite page setup returned a valid owner ID');
   });
 
+  test('filters every timeline page pointer and proactive eligibility in real preview SQL', async () => {
+    if (!pglite) throw new Error('pglite_test_engine_not_ready');
+    const slug = 'clients/pilot-event-pointers';
+    const ownerId = await insertDbPage({ slug, type: 'client', title: 'Pilot Event Pointers' });
+    const visiblePointer = await insertDbPage({ slug: 'notes/pilot-visible-pointer', title: 'Visible pointer' });
+    await pglite.query(`INSERT INTO sources (id, name, archived) VALUES ('preview-foreign', 'preview-foreign', false),
+      ('preview-archived', 'preview-archived', true) ON CONFLICT (id) DO UPDATE SET archived = EXCLUDED.archived`);
+    const foreignSource = await insertDbPage({ slug: 'notes/pilot-foreign-source', sourceId: 'preview-foreign' });
+    const foreignCause = await insertDbPage({ slug: 'notes/pilot-foreign-cause', sourceId: 'preview-foreign' });
+    const foreignEvent = await insertDbPage({ slug: 'events/pilot-foreign-event', type: 'event', sourceId: 'preview-foreign' });
+    const foreignMixed = await insertDbPage({ slug: 'events/pilot-foreign-mixed', type: 'event', sourceId: 'preview-foreign' });
+    const archivedEvent = await insertDbPage({ slug: 'events/pilot-archived-event', type: 'event', sourceId: 'preview-archived' });
+    const deletedPointer = await insertDbPage({ slug: 'notes/pilot-deleted-pointer' });
+    const privateEvent = await insertDbPage({ slug: 'events/pilot-pointer-private-event', type: 'event', visibility: 'private' });
+    const flaggedPointer = await insertDbPage({ slug: 'notes/pilot-flagged-pointer' });
+
+    await insertDbTimeline({ pageId: ownerId, eventPageId: null, summary: 'VISIBLE_NULL_TIMELINE_POINTERS' });
+    await insertDbTimeline({ pageId: ownerId, eventPageId: null, sourcePageId: visiblePointer, summary: 'VISIBLE_SAME_SOURCE_TIMELINE_POINTER' });
+    await insertDbTimeline({ pageId: ownerId, eventPageId: null, sourcePageId: foreignSource, summary: 'HIDDEN_SOURCE_POINTER_SENTINEL', date: '2025-02-02' });
+    const hiddenCauseEvent = await insertDbTimeline({ pageId: ownerId, eventPageId: null, causedByEvent: foreignCause, summary: 'HIDDEN_CAUSE_PAGE_POINTER_SENTINEL', date: '2025-02-03' });
+    await insertDbTimeline({ pageId: ownerId, eventPageId: foreignEvent, summary: 'HIDDEN_EVENT_PAGE_POINTER_SENTINEL', date: '2025-02-04' });
+    await insertDbTimeline({ pageId: ownerId, eventPageId: foreignMixed, sourcePageId: visiblePointer, summary: 'HIDDEN_MIXED_POINTER_SENTINEL', date: '2025-02-05' });
+    await insertDbTimeline({ pageId: ownerId, eventPageId: null, sourcePageId: 2_000_000_001, summary: 'HIDDEN_MISSING_POINTER_SENTINEL', date: '2025-02-06' });
+    await insertDbTimeline({ pageId: ownerId, eventPageId: null, sourcePageId: deletedPointer, summary: 'HIDDEN_DELETED_POINTER_SENTINEL', date: '2025-02-07' });
+    await insertDbTimeline({ pageId: ownerId, eventPageId: archivedEvent, summary: 'HIDDEN_ARCHIVED_POINTER_SENTINEL', date: '2025-02-08' });
+    await insertDbTimeline({ pageId: ownerId, eventPageId: privateEvent, summary: 'HIDDEN_PRIVATE_POINTER_SENTINEL', date: '2025-02-09' });
+    const flaggedEvent = await insertDbTimeline({ pageId: ownerId, eventPageId: null, summary: 'HIDDEN_FLAGGED_PROJECTION_SENTINEL', date: '2025-02-10' });
+    const flaggedPageEvent = await insertDbTimeline({ pageId: ownerId, eventPageId: flaggedPointer, summary: 'HIDDEN_FLAGGED_PAGE_POINTER_SENTINEL', date: '2025-02-11' });
+    await pglite.query('UPDATE pages SET deleted_at = now() WHERE id = $1', [deletedPointer]);
+    await pglite.query(`UPDATE timeline_entries SET trust_tier = 'agent_written' WHERE id = $1`, [flaggedEvent]);
+    await pglite.query(`UPDATE pages SET trust_tier = 'agent_written' WHERE id = $1`, [flaggedPointer]);
+    await pglite.query(`INSERT INTO write_gate_receipts
+      (target_table, target_id, source_id, content_hash, tier, detector_version, verdict, reason_families)
+      VALUES ('timeline_entries', $1::text, 'default', 'preview-flag-hash', 'agent_written', 2, 'flag', ARRAY['standing_instruction']::text[]),
+        ('pages', $2::text, 'default', 'preview-page-flag-hash', 'agent_written', 2, 'flag', ARRAY['credential']::text[])`, [flaggedEvent, flaggedPointer]);
+    await pglite.query(`INSERT INTO config (key, value) VALUES ('trust.agent_activation', 'suppress')
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+
+    const blockedCauseFact = await insertDbFact({ entitySlug: slug, fact: 'FACT_WITH_HIDDEN_TIMELINE_CAUSE_SENTINEL',
+      sourceMarkdownSlug: slug, sourcePageId: visiblePointer, causedByEvent: hiddenCauseEvent });
+    const read = await withCallerAccess({ restricted: false }, () => readEvidence(dbExecutor(), slug, '2026-03-01T00:00:00Z'));
+    const summaries = read.evidence.events.map(row => row.summary);
+    equal(summaries, ['VISIBLE_NULL_TIMELINE_POINTERS', 'VISIBLE_SAME_SOURCE_TIMELINE_POINTER'], 'only null or same-source readable pointers enter preview evidence');
+    const serialized = JSON.stringify(read);
+    for (const sentinel of ['HIDDEN_SOURCE_POINTER_SENTINEL', 'HIDDEN_CAUSE_PAGE_POINTER_SENTINEL',
+      'HIDDEN_EVENT_PAGE_POINTER_SENTINEL', 'HIDDEN_MIXED_POINTER_SENTINEL', 'HIDDEN_MISSING_POINTER_SENTINEL',
+      'HIDDEN_DELETED_POINTER_SENTINEL', 'HIDDEN_ARCHIVED_POINTER_SENTINEL', 'HIDDEN_PRIVATE_POINTER_SENTINEL',
+      'HIDDEN_FLAGGED_PROJECTION_SENTINEL', 'HIDDEN_FLAGGED_PAGE_POINTER_SENTINEL']) {
+      check(!serialized.includes(sentinel), `${sentinel} is withheld before display`);
+    }
+    check(!read.evidence.facts.some(row => row.id === blockedCauseFact), 'a fact with an inaccessible timeline cause is withheld');
+    check(read.refusals.some(row => row.code === 'cause_unresolved' && row.item_id === blockedCauseFact),
+      'cause lookup refuses the fact without revealing the inaccessible page pointer');
+  });
+
   test('does not admit a superseded fact when no end timestamp was stored in PGLite', async () => {
     const slug = 'clients/pilot-supersession';
     const pageId = await insertDbPage({ slug, type: 'client', title: 'Pilot Supersession' });
@@ -265,6 +326,24 @@ describe('read-only summary preview v4', () => {
       equal(causeReads.length, 1, 'all cause IDs use one extra read for the page');
       check(causeReads[0]!.sql.includes('te.id = ANY($1::int[])') && causeReads[0]!.sql.includes('te.page_id = $2'), 'cause SQL uses exact IDs and the owner page');
       equal(causeReads[0]!.params[1], 1000, 'cause lookup binds the page resolved by exact slug and source');
+    });
+  });
+
+  test('resolves a cause outside the display window by timeline ID', async () => {
+    const input = await fixture();
+    fact(input, 7).caused_by_event = 7;
+    for (let id = 4000; id < 4021; id++) {
+      input.events.push({
+        id, page_id: 1000, date: '2026-02-27', source: 'fixture',
+        summary: `RECENT_DISPLAY_EVENT_${id}`, detail: '',
+        source_page_id: null, caused_by_event: null, event_page_id: null,
+      });
+    }
+    await withExecutor(input, async executor => {
+      const read = await readEvidence(executor, 'clients/pilot-a', input.asOf);
+      check(!read.evidence.events.some(row => row.id === 7), 'the old cause is outside the capped display timeline');
+      check(read.evidence.cause_events.some(row => row.id === 7), 'the fact cause query still resolves its exact timeline row');
+      check(read.evidence.citations.some(row => row.id === 'event:7'), 'cause citations keep the timeline ID namespace');
     });
   });
 
@@ -485,7 +564,28 @@ describe('read-only summary preview v4', () => {
     });
   });
 
-  test('applies fact dates and keeps projected event pages source-scoped', async () => {
+  test('filters inaccessible pointer candidates before the twenty-row display cap', async () => {
+    const input = await fixture();
+    input.events = input.events.filter(row => row.page_id !== 1005);
+    for (let id = 2000; id < 2020; id++) {
+      input.events.push({
+        id, page_id: 1005, date: `2026-02-${String(20 + (id % 8)).padStart(2, '0')}`,
+        source: 'fixture', summary: `HIDDEN_POINTER_CANDIDATE_${id}`, detail: '',
+        source_page_id: null, caused_by_event: null, event_page_id: 1998,
+      });
+    }
+    input.events.push({
+      id: 2020, page_id: 1005, date: '2026-01-01', source: 'fixture',
+      summary: 'ELIGIBLE_TWENTY_FIRST_CANDIDATE', detail: '',
+      source_page_id: null, caused_by_event: null, event_page_id: null,
+    });
+    await withExecutor(input, async executor => {
+      const read = await readEvidence(executor, 'clients/pilot-f', input.asOf);
+      equal(read.evidence.events.map(row => row.id), [2020], 'the eligible row beyond 20 inaccessible candidates survives');
+    });
+  });
+
+  test('applies fact dates and withholds timeline rows whose event pointers cross sources', async () => {
     const input = await fixture();
     const historicalFact = fact(input, 30);
     historicalFact.valid_from = '2026-03-02T00:00:00Z';
@@ -498,12 +598,14 @@ describe('read-only summary preview v4', () => {
     });
 
     historicalFact.valid_from = '2025-12-02T00:00:00Z';
+    input.events = input.events.filter(row => [998, 999, 1000].includes(Number(row.id)));
     await withExecutor(input, async executor => {
       const sourceScoped = await readEvidence(executor, 'clients/pilot-f', input.asOf);
       check(sourceScoped.evidence.facts.some(row => row.id === 30), 'historical fact is eligible at the cutoff');
-      check(sourceScoped.evidence.events.some(row => row.id === 998), 'same-source event remains eligible');
+      check(sourceScoped.evidence.events.some(row => row.id === 1000), 'same-source event with null page pointers remains eligible');
+      check(!sourceScoped.evidence.events.some(row => row.id === 998), 'cross-source event pointer withholds the entire timeline row');
       check(!sourceScoped.evidence.linked.some(row => row.id === 1998), 'same-slug event page from another source is withheld');
-      check(sourceScoped.refusals.some(row => row.code === 'linked_page_unavailable_at_cutoff' && row.item_id === 1998), 'cross-source event-page refusal identifies the page');
+      check(!sourceScoped.refusals.some(row => row.item_id === 1998), 'withheld timeline pointers do not reveal the inaccessible page ID');
     });
   });
 

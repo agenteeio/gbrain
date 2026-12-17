@@ -4,6 +4,7 @@
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { PGLiteEngine } from '../src/core/pglite-engine.ts';
 import { loadChronicleContext } from '../src/core/context/chronicle-context.ts';
+import type { BrainEngine } from '../src/core/engine.ts';
 
 let engine: PGLiteEngine;
 const SARAH = 'people/sarah-chen';
@@ -31,5 +32,53 @@ describe('loadChronicleContext', () => {
     const dims = (ctx.ontologies[SARAH] ?? []).map((v) => v.dimension);
     expect(dims).toContain('role');
     expect(dims).not.toContain('affect'); // diary-sourced → redacted remotely
+  });
+
+  test('forwards the separate provenance grant and proactive eligibility to the timeline reader', async () => {
+    let timelineOpts: Record<string, unknown> | undefined;
+    const stub = {
+      getSince: async (_since: string, opts: Record<string, unknown>) => {
+        timelineOpts = opts;
+        return [];
+      },
+      getOntology: async () => [],
+    } as unknown as BrainEngine;
+    await loadChronicleContext(stub, {
+      sourceId: 'owner-source',
+      sourceIds: ['owner-source'],
+      provenanceSourceIds: ['owner-source', 'pointer-source'],
+      enforceCallerPageAccess: true,
+      eligibility: { suppressFlagged: true },
+      remote: true,
+    });
+    expect(timelineOpts).toMatchObject({
+      sourceId: 'owner-source',
+      sourceIds: ['owner-source'],
+      provenanceSourceIds: ['owner-source', 'pointer-source'],
+      enforceCallerPageAccess: true,
+      eligibility: { suppressFlagged: true },
+    });
+  });
+
+  test('forwards unrestricted provenance when the owner target is narrowed', async () => {
+    let timelineOpts: Record<string, unknown> | undefined;
+    const stub = {
+      getSince: async (_since: string, opts: Record<string, unknown>) => {
+        timelineOpts = opts;
+        return [];
+      },
+      getOntology: async () => [],
+    } as unknown as BrainEngine;
+    await loadChronicleContext(stub, {
+      sourceId: 'owner-source',
+      provenanceUnscoped: true,
+      enforceCallerPageAccess: false,
+      remote: false,
+    });
+    expect(timelineOpts).toMatchObject({
+      sourceId: 'owner-source',
+      provenanceUnscoped: true,
+      enforceCallerPageAccess: false,
+    });
   });
 });

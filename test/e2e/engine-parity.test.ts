@@ -1589,15 +1589,22 @@ describeBoth('Engine parity — unscoped getTimeline plan (Cat7-1)', () => {
     expect((await pgEngine.getTimeline('people/person-7')).map(e => e.summary)).toEqual(['beta event', 'default event']);
   });
 
-  test('both engines reach pages only through (source_id, slug) index probes', async () => {
+  test('both engines use composite owner probes and page-id provenance probes', async () => {
     for (const eng of [pgEngine, pgliteEngine]) {
       for (const slug of ['people/person-7', 'people/person-500']) {
         const scans = await timelinePageScans(eng, slug);
-        expect(scans.length).toBeGreaterThan(0);
-        for (const scan of scans) {
+        const ownerScans = scans.filter(scan => scan.alias === 'p');
+        const pointerScans = scans.filter(scan => scan.alias === 'provenance_source' || scan.alias === 'provenance_event');
+        expect(ownerScans.length).toBeGreaterThan(0);
+        expect(pointerScans.length).toBeGreaterThan(0);
+        for (const scan of ownerScans) {
           expect(scan.node).toMatch(/Index/);
           expect(scan.cond).toContain('source_id');
           expect(scan.cond).toContain('slug');
+        }
+        for (const scan of pointerScans) {
+          expect(scan.node).toMatch(/Index/);
+          expect(scan.cond).toContain('id');
         }
       }
     }

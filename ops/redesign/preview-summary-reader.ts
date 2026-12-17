@@ -9,6 +9,8 @@ import type { SqlExecutor } from '../../src/core/engine-sql/executor.ts';
 import { fileURLToPath } from 'node:url';
 import { heldRowsForCaller } from '../../src/core/eligibility/fence-overlay.ts';
 import { privateFactFilterForCaller, privateTimelineEventFilterForCaller } from '../../src/core/search/private-visibility.ts';
+import { pageEligibleSql, projectionEligibleSql } from '../../src/core/eligibility/sql.ts';
+import { resolveReadEligibility, type ReadEligibility } from '../../src/core/eligibility/policy.ts';
 import type { BrainEngine } from '../../src/core/engine.ts';
 import type {
   PreviewEvent, PreviewFact, PreviewLinkedPage, PreviewPageEvidence, PreviewRefusal,
@@ -194,24 +196,67 @@ async function queryRows<T extends RawRow>(executor: SqlExecutor, sql: string, p
   return (await executor.query<T>(sql, params)).rows;
 }
 
-async function schemaCapabilities(executor: SqlExecutor): Promise<string[]> {
+/** Resolve the proactive policy once for a reader; injected policy wins in tests and offline callers. */
+async function resolvePreviewEligibility(executor: SqlExecutor, supplied?: ReadEligibility): Promise<ReadEligibility> {
+  if (supplied) return supplied;
+  const engine: Pick<BrainEngine, 'getConfig'> = {
+    getConfig: async key => {
+      const rows = await queryRows<{ value: string | null }>(executor,
+        '/* preview:config */ SELECT value FROM config WHERE key = $1', [key]);
+      return rows[0]?.value ?? null;
+    },
+  };
+  return resolveReadEligibility({ engine }, { proactive: true });
+}
+
+function timelinePointerPredicate(
+  column: 'source_page_id' | 'caused_by_event' | 'event_page_id',
+  alias: string,
+  sourceParam: string,
+  filters: PreviewBodyFilters,
+  eligibility: ReadEligibility,
+): string {
+  return `(te.${column} IS NULL OR EXISTS (
+    SELECT 1 FROM pages ${alias}
+    JOIN sources ${alias}_source ON ${alias}_source.id = ${alias}.source_id AND ${alias}_source.archived IS NOT TRUE
+    WHERE ${alias}.id = te.${column} AND ${alias}.source_id = ${sourceParam}
+      AND ${alias}.deleted_at IS NULL AND ${pageVisibilitySql(filters, alias)}
+      AND ${pageEligibleSql(alias, eligibility)}
+  ))`;
+}
+
+async function schemaCapabilities(executor: SqlExecutor, eligibility: ReadEligibility): Promise<string[]> {
   const required = new Set([
     ...['id', 'slug', 'source_id', 'type', 'title', 'compiled_truth', 'body_storage', 'created_at', 'updated_at', 'deleted_at', 'frontmatter', 'knowledge_revision', 'page_readers', 'folder_rule_ids']
       .map(column => `pages.${column}`),
     ...['id', 'source_id', 'entity_slug', 'fact', 'kind', 'source', 'visibility', 'valid_from', 'valid_until', 'expired_at',
       'source_markdown_slug', 'superseded_by', 'source_page_id', 'caused_by_event', 'attributed_to', 'claim_metric', 'claim_value', 'claim_unit', 'claim_period']
       .map(column => `facts.${column}`),
-    ...['id', 'page_id', 'date', 'source', 'summary', 'detail', 'event_page_id', 'source_page_id']
+    ...['id', 'page_id', 'date', 'source', 'summary', 'detail', 'event_page_id', 'source_page_id', 'caused_by_event']
       .map(column => `timeline_entries.${column}`),
+    'sources.id', 'sources.archived',
+    'needs_rederive.derived_table', 'needs_rederive.derived_id',
   ]);
+  if (eligibility.floor || eligibility.suppressFlagged) {
+    required.add('pages.trust_tier');
+    required.add('facts.trust_tier');
+    required.add('timeline_entries.trust_tier');
+  }
+  if (eligibility.suppressFlagged) {
+    for (const column of ['target_table', 'target_id', 'verdict', 'reason_families']) {
+      required.add(`write_gate_receipts.${column}`);
+    }
+  }
+  const tables = ['pages', 'facts', 'timeline_entries', 'sources', 'needs_rederive',
+    ...(eligibility.suppressFlagged ? ['write_gate_receipts'] : [])];
   const rows = await queryRows<RawRow>(executor,
     `/* preview:capabilities */ SELECT table_name, column_name FROM information_schema.columns
-     WHERE table_schema = 'public' AND table_name = ANY($1::text[])`, [['pages', 'facts', 'timeline_entries']]);
+     WHERE table_schema = 'public' AND table_name = ANY($1::text[])`, [tables]);
   for (const row of rows) required.delete(`${String(row.table_name)}.${String(row.column_name)}`);
   return [...required].sort();
 }
 
-async function readFacts(executor: SqlExecutor, slug: string, asOf: Date): Promise<FactRead> {
+async function readFacts(executor: SqlExecutor, slug: string, asOf: Date, eligibility: ReadEligibility): Promise<FactRead> {
   const rows: RawRow[] = [];
   const pageSizes: number[] = [];
   for (let page = 0; page < MAX_FACT_PAGES; page++) {
@@ -228,6 +273,7 @@ async function readFacts(executor: SqlExecutor, slug: string, asOf: Date): Promi
         AND (f.expired_at IS NULL OR f.expired_at > $4::timestamptz)
         AND (f.superseded_by IS NULL OR f.valid_until IS NOT NULL OR f.expired_at IS NOT NULL)
         AND ${privateFactFilterForCaller('f')}
+        AND ${projectionEligibleSql('facts', 'f', eligibility)}
       ORDER BY f.valid_from DESC, f.id DESC LIMIT $5 OFFSET $6`,
     [PAGE_SOURCE, slug, ['state', 'rule', 'preference'], asOf, FACT_PAGE_SIZE, offset]);
     pageSizes.push(batch.length);
@@ -244,6 +290,7 @@ async function readFacts(executor: SqlExecutor, slug: string, asOf: Date): Promi
         AND (f.expired_at IS NULL OR f.expired_at > $4::timestamptz)
         AND (f.superseded_by IS NULL OR f.valid_until IS NOT NULL OR f.expired_at IS NOT NULL)
         AND ${privateFactFilterForCaller('f')}
+        AND ${projectionEligibleSql('facts', 'f', eligibility)}
       ORDER BY f.valid_from DESC, f.id DESC LIMIT 1 OFFSET $5
     ) AS has_more`, [PAGE_SOURCE, slug, ['state', 'rule', 'preference'], asOf, MAX_FACT_PAGES * FACT_PAGE_SIZE]);
   return { rows, pageSizes, capHit: probe?.has_more === true };
@@ -318,13 +365,14 @@ async function readEvidenceUnchecked(
   slug: string,
   asOfInput: string | Date,
   bodyFilters?: PreviewBodyFilters,
+  eligibility: ReadEligibility = {},
 ): Promise<PreviewReaderResult> {
   const asOf = normalizedInstant(asOfInput);
   const cutoffDate = utcDate(asOf);
   const filters = bodyFilters ?? await loadPreviewBodyFilters();
   let missingColumns: string[];
   try {
-    missingColumns = await schemaCapabilities(executor);
+    missingColumns = await schemaCapabilities(executor, eligibility);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The schema probe failed.';
     return { evidence: emptyEvidence(slug), refusals: [refusal(slug, 'reader_error', `Could not verify the preview schema: ${message}`)] };
@@ -340,6 +388,7 @@ async function readEvidenceUnchecked(
     SELECT p.id, p.slug, p.source_id, p.type, p.title, p.compiled_truth, p.body_storage, p.timeline, p.created_at,
       p.updated_at, p.deleted_at, p.frontmatter, p.knowledge_revision
     FROM pages p
+    JOIN sources page_source ON page_source.id = p.source_id AND page_source.archived IS NOT TRUE
     WHERE p.slug = $1 AND p.source_id = $2 AND p.deleted_at IS NULL
       AND p.body_storage <> 'segmented'
       AND ${pageVisibilitySql(filters, 'p')}
@@ -362,6 +411,7 @@ async function readEvidenceUnchecked(
   };
   const bodyRows = await queryRows<RawRow>(executor, `/* preview:page-body */
     SELECT p.id FROM pages p
+    JOIN sources page_source ON page_source.id = p.source_id AND page_source.archived IS NOT TRUE
     WHERE p.id = $1 AND p.source_id = $2 AND p.deleted_at IS NULL
       AND p.body_storage <> 'segmented'
       AND ${pageVisibilitySql(filters, 'p')}
@@ -372,7 +422,7 @@ async function readEvidenceUnchecked(
   const refusals: PreviewRefusal[] = [];
   if (!pageBodyEligible) refusals.push(refusal(slug, 'page_body_after_cutoff', 'The current summary body was not present by the cutoff and was withheld from model evidence.'));
 
-  const factRead = await readFacts(executor, slug, asOf);
+  const factRead = await readFacts(executor, slug, asOf, eligibility);
   const pageSizes = factRead.pageSizes;
   if (factRead.capHit) {
     const evidence = emptyEvidence(slug, original, visiblePage, { rows_seen: factRead.rows.length, page_sizes: pageSizes });
@@ -396,13 +446,19 @@ async function readEvidenceUnchecked(
 
   const causeRows = causeIds.size === 0 ? [] : await queryRows<RawRow>(executor, `/* preview:causes */
     SELECT te.id, te.page_id, te.date, te.source, te.summary, te.detail,
-      te.source_page_id, te.event_page_id
+      te.source_page_id, te.event_page_id, te.caused_by_event
     FROM timeline_entries te
     JOIN pages owner ON owner.id = te.page_id
+    JOIN sources owner_source ON owner_source.id = owner.source_id AND owner_source.archived IS NOT TRUE
     WHERE te.id = ANY($1::int[]) AND te.page_id = $2
       AND owner.source_id = $3 AND owner.slug = $4 AND owner.deleted_at IS NULL
       AND ${pageVisibilitySql(filters, 'owner')}
+      AND ${pageEligibleSql('owner', eligibility)}
       AND ${privateTimelineEventFilterForCaller('te')}
+      AND ${projectionEligibleSql('timeline_entries', 'te', eligibility)}
+      AND ${timelinePointerPredicate('source_page_id', 'cause_source_pointer', '$3', filters, eligibility)}
+      AND ${timelinePointerPredicate('caused_by_event', 'cause_page_pointer', '$3', filters, eligibility)}
+      AND ${timelinePointerPredicate('event_page_id', 'cause_event_pointer', '$3', filters, eligibility)}
       AND te.date <= $5::date
     ORDER BY te.id`, [[...causeIds].sort((a, b) => a - b), pageId, PAGE_SOURCE, slug, cutoffDate]);
   const causes = new Map<number, PreviewEvent>();
@@ -414,12 +470,18 @@ async function readEvidenceUnchecked(
 
   const displayRows = await queryRows<RawRow>(executor, `/* preview:events */
     SELECT te.id, te.page_id, te.date, te.source, te.summary, te.detail,
-      te.source_page_id, te.event_page_id
+      te.source_page_id, te.event_page_id, te.caused_by_event
     FROM timeline_entries te
     JOIN pages owner ON owner.id = te.page_id
+    JOIN sources owner_source ON owner_source.id = owner.source_id AND owner_source.archived IS NOT TRUE
     WHERE owner.slug = $1 AND owner.source_id = $2 AND owner.deleted_at IS NULL
       AND ${pageVisibilitySql(filters, 'owner')}
+      AND ${pageEligibleSql('owner', eligibility)}
       AND ${privateTimelineEventFilterForCaller('te')}
+      AND ${projectionEligibleSql('timeline_entries', 'te', eligibility)}
+      AND ${timelinePointerPredicate('source_page_id', 'display_source_pointer', '$2', filters, eligibility)}
+      AND ${timelinePointerPredicate('caused_by_event', 'display_cause_pointer', '$2', filters, eligibility)}
+      AND ${timelinePointerPredicate('event_page_id', 'display_event_pointer', '$2', filters, eligibility)}
       AND te.page_id = $3 AND te.date <= $4::date
     ORDER BY te.date DESC, te.id DESC LIMIT $5`, [slug, PAGE_SOURCE, pageId, cutoffDate, DISPLAY_EVENT_LIMIT]);
   const events = displayRows.flatMap(row => {
@@ -445,11 +507,13 @@ async function readEvidenceUnchecked(
       p.created_at, p.updated_at, p.deleted_at, p.frontmatter,
       CASE WHEN p.id = ANY($1::int[]) AND p.type = $3 THEN 'event_page' ELSE 'source_page' END AS linked_kind
     FROM pages p
+    JOIN sources linked_source ON linked_source.id = p.source_id AND linked_source.archived IS NOT TRUE
     WHERE ((p.id = ANY($1::int[]) AND p.type = $3) OR p.id = ANY($2::int[]))
       AND p.source_id = $4 AND p.deleted_at IS NULL
       AND p.created_at <= $5::timestamptz AND p.updated_at <= $5::timestamptz
       AND p.body_storage <> 'segmented'
       AND ${pageVisibilitySql(filters, 'p')}
+      AND ${pageEligibleSql('p', eligibility)}
     ORDER BY p.id`, [eventLinkedIds, sourceLinkedIds, 'event', PAGE_SOURCE, asOf]);
   const linked: PreviewLinkedPage[] = [];
   for (const row of linkedRows.filter(candidate => pageIsVisible(candidate, filters))) {
@@ -490,9 +554,11 @@ export async function readEvidence(
   slug: string,
   asOfInput: string | Date,
   bodyFilters?: PreviewBodyFilters,
+  eligibility?: ReadEligibility,
 ): Promise<PreviewReaderResult> {
   try {
-    return await readEvidenceUnchecked(executor, slug, asOfInput, bodyFilters);
+    const resolved = await resolvePreviewEligibility(executor, eligibility);
+    return await readEvidenceUnchecked(executor, slug, asOfInput, bodyFilters, resolved);
   } catch (error) {
     if (!(error instanceof MalformedFrontmatterError)) throw error;
     return {
@@ -502,6 +568,11 @@ export async function readEvidence(
   }
 }
 
-export function createSqlPreviewReader(executor: SqlExecutor, bodyFilters?: PreviewBodyFilters): SummaryPreviewReader {
-  return { readEvidence: (slug, asOf) => readEvidence(executor, slug, asOf, bodyFilters) };
+export function createSqlPreviewReader(
+  executor: SqlExecutor,
+  bodyFilters?: PreviewBodyFilters,
+  eligibility?: ReadEligibility,
+): SummaryPreviewReader {
+  const resolved = resolvePreviewEligibility(executor, eligibility);
+  return { readEvidence: async (slug, asOf) => readEvidence(executor, slug, asOf, bodyFilters, await resolved) };
 }
