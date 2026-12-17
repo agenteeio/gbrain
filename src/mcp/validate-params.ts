@@ -251,6 +251,31 @@ export function findUnknownParams(op: Operation, params: Record<string, unknown>
   return warnings;
 }
 
+/** Shared dispatch preflight; add_event keeps its operation-specific refusal envelope here. */
+export function validateDispatchParams(
+  op: Operation,
+  params: Record<string, unknown>,
+  ctx: {
+    remote?: boolean;
+    transport?: import('../core/ops/contract.ts').OperationContext['transport'];
+    logger?: Pick<import('../core/ops/contract.ts').Logger, 'warn'>;
+  },
+): { error: OperationError | null; unknownParamWarnings: UnknownParamWarning[] } {
+  const failure = findInvalidParam(op, params);
+  if (failure) return {
+    error: schemaInvalidParams(op, failure, {
+      ...ctx,
+      transport: ctx.transport === 'http' ? 'http' : 'stdio',
+    }, params),
+    unknownParamWarnings: [],
+  };
+  const unknownParamWarnings = findUnknownParams(op, params);
+  if (op.name === 'add_event' && unknownParamWarnings.length > 0) {
+    return { error: addEventSchemaRefusal('params', 'invalid_params', ctx.logger), unknownParamWarnings: [] };
+  }
+  return { error: null, unknownParamWarnings };
+}
+
 /** The families of parameter names that narrow a read's result: a source scope or a type, tag, entity, date, trust or visibility filter. */
 const NARROWING_FAMILIES: readonly RegExp[] = [
   /^sources?(id|ids|name|names)?$/, /^(types?|kinds?)$/, /^tags?$/, /^(entity|entities)$/,

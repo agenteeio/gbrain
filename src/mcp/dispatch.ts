@@ -51,9 +51,7 @@ import { sourceGuardBlocksWrite } from '../core/source-resolver.ts';
 import { suggestNearest } from '../core/levenshtein.ts';
 import {
   normalizeOptionalParams,
-  findInvalidParam,
-  schemaInvalidParams,
-  findUnknownParams,
+  validateDispatchParams,
   narrowingUnknownParams,
   resolveStrictParamsMode,
 } from './validate-params.ts';
@@ -68,7 +66,6 @@ import { admittedPendingReceipt, isWriteReceipt, publicWriteReceipt, type WriteR
 import { currentVerifiedLocalWriter, readLocalWriter, verifyLocalWriter, withRequestIdentityMemo, withVerifiedLocalRegistration } from '../core/persistence/identity.ts';
 import { frameOverCap, resultTooLargeError } from '../core/egress-budget.ts';
 import { isAIInvocationPolicyError } from '../core/ai/invocation-guard.ts';
-import { addEventSchemaRefusal } from '../core/ops/add-event-refusal.ts';
 
 // WP3: normalization + validation moved to validate-params.ts (direct unit
 // surface). Re-exported here so existing imports/tests keep working.
@@ -246,6 +243,8 @@ export interface DispatchOpts {
    * caller params. See OperationContext.localFederatedSourceIds.
    */
   localFederatedSourceIds?: string[];
+  /** Trusted-local provenance pointers admitted for this selected source; does not widen ordinary reads. */
+  localTimelineProvenanceSourceIds?: string[];
   /** GBRA-585: the trusted local CLI named no source (OperationContext.localSourceImplicit); ignored unless remote is false. */
   localSourceImplicit?: boolean;
   /**
@@ -982,6 +981,7 @@ export function buildOperationContext(
     sourceId: opts.sourceId ?? 'default',
     ...(sessionId ? { sessionId } : {}),
     ...(opts.localFederatedSourceIds ? { localFederatedSourceIds: opts.localFederatedSourceIds } : {}),
+    ...(opts.localTimelineProvenanceSourceIds ? { localTimelineProvenanceSourceIds: opts.localTimelineProvenanceSourceIds } : {}),
     ...(opts.localSourceImplicit && opts.remote === false ? { localSourceImplicit: true } : {}),
     ...(opts.explicitReadBinding ? { explicitReadBinding: opts.explicitReadBinding } : {}),
     ...(opts.surfaceCeiling ? { surfaceCeiling: opts.surfaceCeiling } : {}), ...(opts.surface ? { surface: opts.surface } : {}),
@@ -1287,18 +1287,12 @@ async function dispatchResolvedCall(
 
   const safeParams = normalizeOptionalParams(op, params || {});
   const offSurface = opts.remote === false ? null : paramNotOnSurface(op, safeParams, toolConnection(opts), isVerb ? MEMORY_VERBS_VERSION : undefined); if (offSurface) { logVerb(false); return errorResult(offSurface, opts, { op: name }); } // #9669
-  const validationFailure = findInvalidParam(op, safeParams);
-  if (validationFailure) {
+  const paramChecks = validateDispatchParams(op, safeParams, opts);
+  const unknownParamWarnings = paramChecks.unknownParamWarnings;
+  if (paramChecks.error) {
     logVerb(false);
-    // [c7] verb validation errors speak the protocol envelope (protocol_version);
-    // B3: every op's suggestion names the param's type, choices and an example.
-    const invalid = schemaInvalidParams(op, validationFailure, {
-      remote: opts.remote,
-      transport: dispatchRenderContext(opts).transport === 'http' ? 'http' : 'stdio',
-      logger: opts.logger,
-    }, safeParams);
-    if (isVerb) invalid.protocolVersion = MEMORY_VERBS_VERSION;
-    return errorResult(invalid, opts, { op: name });
+    if (isVerb) paramChecks.error.protocolVersion = MEMORY_VERBS_VERSION;
+    return errorResult(paramChecks.error, opts, { op: name });
   }
 
   // WP3 strict/warn unknown-argument validation. Runs on the NORMALIZED
@@ -1308,12 +1302,7 @@ async function dispatchResolvedCall(
   // unknown key actually exists — the all-declared common case pays no
   // config read. #5970: a write (`op.mutating`) rejects in every mode; the
   // warn grace period would commit a row with the misnamed field dropped.
-  const unknownParamWarnings = findUnknownParams(op, safeParams);
   if (unknownParamWarnings.length > 0) {
-    if (op.name === 'add_event') {
-      logVerb(false);
-      return errorResult(addEventSchemaRefusal('params', 'invalid_params', opts.logger), opts, { op: name });
-    }
     const strictMode = op.mutating === true ? 'reject' : await resolveStrictParamsMode(engine, opts.config ?? loadConfig());
     // GBRA-431: a misspelled scope or filter on a read would answer unnarrowed, so it rejects in every mode.
     const narrowing = strictMode === 'reject' ? [] : narrowingUnknownParams(unknownParamWarnings, Object.keys(op.params));

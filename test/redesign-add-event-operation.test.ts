@@ -11,6 +11,7 @@ import { operations } from '../src/core/operations.ts';
 import { loadOperation } from '../src/core/operation-load.ts';
 import { buildOperationContext, dispatchToolCall } from '../src/mcp/dispatch.ts';
 import { withCallerAccess } from '../src/core/search/private-visibility.ts';
+import { runCall } from '../src/commands/call.ts';
 import { runCli } from './helpers/cli-spawn.ts';
 
 const operation = operations.find(candidate => candidate.name === 'add_event')!;
@@ -186,6 +187,68 @@ describe('add_event registry contract', () => {
 describe('add_event operation boundary', () => {
   beforeAll(initializeDiskEngine, 120_000);
   afterAll(closeDiskEngine);
+
+  for (const binding of ['env', 'dotfile'] as const) {
+    test(`stdio ${binding} binding admits a federated archive pointer through the real source resolver`, async () => {
+      const f = await fixture(engine, binding === 'env' ? 'stdio-env' : 'stdio-file');
+      const cwd = mkdtempSync(join(tmpdir(), `gbrain-add-event-${binding}-`));
+      scratchDirs.push(cwd);
+      const previousSource = process.env.GBRAIN_SOURCE;
+      try {
+        if (binding === 'env') process.env.GBRAIN_SOURCE = f.targetSourceId;
+        else {
+          delete process.env.GBRAIN_SOURCE;
+          writeFileSync(join(cwd, '.gbrain-source'), f.targetSourceId);
+        }
+        const { resolveMcpStdioSourceScope } = await import('../src/mcp/server.ts');
+        const scope = await resolveMcpStdioSourceScope(engine, cwd);
+        expect(scope.tier).toBe(binding === 'env' ? 'env' : 'dotfile');
+        expect(scope.sourceId).toBe(f.targetSourceId);
+        expect(scope.localFederatedSourceIds).toBeUndefined();
+        expect(scope.explicitReadBinding?.sourceIds).toContain(f.archiveSourceId);
+
+        const result = await dispatchToolCall(engine, 'add_event', params(f, `Bound stdio ${binding} event`), {
+          remote: true,
+          transport: 'stdio',
+          sourceId: scope.sourceId,
+          ...(scope.localFederatedSourceIds ? { localFederatedSourceIds: scope.localFederatedSourceIds } : {}),
+          ...(scope.explicitReadBinding ? { explicitReadBinding: scope.explicitReadBinding } : {}),
+          config: { engine: 'pglite', database_path: databasePath } as never,
+          logger: logger(),
+        });
+        expect(result.isError).not.toBe(true);
+        expect(JSON.parse(result.content[0]?.text ?? '{}')).toMatchObject({ inserted: true, source_page_id: f.archivePageId });
+        expect(await countRows(engine, f)).toBe(1);
+      } finally {
+        if (previousSource === undefined) delete process.env.GBRAIN_SOURCE;
+        else process.env.GBRAIN_SOURCE = previousSource;
+      }
+    });
+  }
+
+  test('gbrain call --source admits a federated archive pointer for add_event', async () => {
+    const f = await fixture(engine, 'cli');
+    const previousHome = process.env.GBRAIN_HOME;
+    const previousSource = process.env.GBRAIN_SOURCE;
+    const output: string[] = [];
+    try {
+      process.env.GBRAIN_HOME = scratch;
+      delete process.env.GBRAIN_SOURCE;
+      await runCall(engine, [
+        '--source', f.targetSourceId,
+        'add_event',
+        JSON.stringify(params(f, 'Explicit CLI source event')),
+      ], async payload => { output.push(payload); });
+      expect(output).toHaveLength(1);
+      expect(JSON.parse(output[0]!)).toMatchObject({ inserted: true, source_page_id: f.archivePageId });
+      expect(await countRows(engine, f)).toBe(1);
+    } finally {
+      if (previousHome === undefined) delete process.env.GBRAIN_HOME;
+      else process.env.GBRAIN_HOME = previousHome;
+      if (previousSource === undefined) delete process.env.GBRAIN_SOURCE;
+      else process.env.GBRAIN_SOURCE = previousSource;
+    }
+  });
 
   test('on disk PGLite writes, reads back pointers and attribution, and replays without changing detail or receipt', async () => {
     const f = await fixture(engine, 'write-replay');

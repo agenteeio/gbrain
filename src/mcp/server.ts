@@ -645,7 +645,7 @@ export async function handleToolCall(
   engine: BrainEngine,
   tool: string,
   params: Record<string, unknown>,
-  opts?: { sourceId?: string; localFederatedSourceIds?: string[]; writeWaitMs?: number },
+  opts?: { sourceId?: string; localFederatedSourceIds?: string[]; localTimelineProvenanceSourceIds?: string[]; writeWaitMs?: number },
 ): Promise<unknown> {
   const [{ operations }, { buildOperationContext }] = await Promise.all([import('../core/operations.ts'), loadDispatch()]);
   const op = operations.find(o => o.name === tool);
@@ -663,6 +663,9 @@ export async function handleToolCall(
     ...(opts?.writeWaitMs !== undefined ? { writeWaitMs: opts.writeWaitMs } : {}),
     ...(opts?.localFederatedSourceIds
       ? { localFederatedSourceIds: opts.localFederatedSourceIds }
+      : {}),
+    ...(opts?.localTimelineProvenanceSourceIds
+      ? { localTimelineProvenanceSourceIds: opts.localTimelineProvenanceSourceIds }
       : {}),
   });
 

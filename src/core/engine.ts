@@ -91,6 +91,13 @@ export interface SourceDetailRow {
   trust_frontmatter_overrides?: boolean;
 }
 
+/** A readable, active source page identified by its database id. */
+export interface TimelinePagePointer {
+  source_id: string;
+  slug: string;
+  type: string;
+}
+
 /**
  * One `gbrain_cycle_locks` row as `readCycleLocks` returns it: the lease the lock id names. Timestamps are the
  * database's (`db_now` is its clock at the read, so ages compare database stamps with the database clock, #7614);
@@ -1987,6 +1994,8 @@ export interface BrainEngine {
   // Timeline
   /** Fixture-only event timeline write; Postgres and on-disk PGLite return `write_tool_not_enabled`. */
   addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult>;
+  /** Resolve one active timeline provenance pointer inside the admitted source set. */
+  getTimelinePagePointer(pageId: number, opts?: { sourceIds?: string[] }): Promise<TimelinePagePointer | null>;
   /**
    * Insert a timeline entry. By default verifies the page exists and throws if not.
    * Pass opts.skipExistenceCheck=true for batch operations where the slug is already

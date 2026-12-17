@@ -160,15 +160,7 @@ async function readableAddEventPointer(
   sourceIds: string[] | undefined,
 ): Promise<AddEventPointerPage | null> {
   try {
-    const sourceFilter = sourceIds === undefined ? '' : 'AND p.source_id = ANY($2::text[])';
-    const values: unknown[] = sourceIds === undefined ? [pageId] : [pageId, sourceIds];
-    const [page] = await ctx.engine.executeRaw<AddEventPointerPage>(
-      `SELECT p.source_id, p.slug, p.type
-       FROM pages p JOIN sources s ON s.id = p.source_id
-       WHERE p.id = $1 AND p.deleted_at IS NULL AND s.archived IS NOT TRUE ${sourceFilter}
-       LIMIT 1`,
-      values,
-    );
+    const page = await ctx.engine.getTimelinePagePointer(pageId, { sourceIds });
     if (!page || await remoteTargetHidden(ctx.engine, ctx.remote, page.source_id, page.slug)) return null;
     return page;
   } catch {

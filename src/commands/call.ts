@@ -2,7 +2,7 @@ import type { BrainEngine } from '../core/engine.ts';
 import type { EngineConnectOptions } from '../core/engine-connect.ts';
 import { OPERATION_MANIFEST } from '../core/operation-manifest.generated.ts';
 import { handleToolCall } from '../mcp/server.ts';
-import { resolveSourceWithTier, localFederatedSourceIds } from '../core/source-resolver.ts';
+import { resolveSourceWithTier, localFederatedSourceIds, localTimelineProvenanceSourceIds } from '../core/source-resolver.ts';
 import { bigintToStringReplacer } from '../core/utils.ts';
 import { loadConfig } from '../core/config.ts';
 import { getCliOptions } from '../core/cli-options.ts';
@@ -104,9 +104,11 @@ export async function runCall(
   const resolved = await resolveSourceWithTier(connected, explicitSource);
   const sourceId = resolved.source_id;
   const localFederated = await localFederatedSourceIds(connected, resolved.source_id, resolved.tier);
+  const localTimelineProvenance = await localTimelineProvenanceSourceIds(connected, resolved.source_id);
   const result = await handleToolCall(connected, tool, params, {
     sourceId, writeWaitMs: currentCliWriteWait().waitMs,
     ...(localFederated ? { localFederatedSourceIds: localFederated } : {}),
+    ...(localTimelineProvenance ? { localTimelineProvenanceSourceIds: localTimelineProvenance } : {}),
   });
   // `gbrain call` bypasses cli.ts's op-output normalizer entirely, so this
   // exit needs its own bigint-safe replacer — any op returning an int8 column

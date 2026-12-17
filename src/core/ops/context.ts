@@ -1038,7 +1038,9 @@ export function timelineProvenanceScopeOpts(
   }
   const resolved = ctx.remote === false && ctx.localTimelineProvenanceSourceIds !== undefined
     ? { sourceIds: ctx.localTimelineProvenanceSourceIds }
-    : federatedSearchScope(ctx);
+    : ctx.auth?.allowedSources === undefined && ctx.explicitReadBinding !== undefined
+      ? { sourceIds: ctx.explicitReadBinding.sourceIds }
+      : federatedSearchScope(ctx);
   const ids = resolved.sourceIds !== undefined
     ? [...resolved.sourceIds]
     : resolved.sourceId !== undefined

@@ -11,7 +11,7 @@
  */
 import type {
   AddEventEntryHold, AddEventEntryLiveRequirements, AddEventEntryParams, AddEventEntryResult, AddEventEntryStoredRow,
-  AddEventEntryWriteReceipt, BrainEngine, TimelineBatchInput,
+  AddEventEntryWriteReceipt, BrainEngine, TimelineBatchInput, TimelinePagePointer,
 } from '../engine.ts';
 import type {
   PageReadScope, TimelineProvenanceScope,
@@ -39,6 +39,24 @@ import { derivedGateConfig, derivedGateInput } from '../trust/derived-gate.ts';
 import { recordWriteGateReceipt } from '../write-gate-store.ts';
 import type { WriteGateAssessment } from '../write-gate.ts';
 import type { WriteTrust } from '../trust/tier.ts';
+
+export async function getTimelinePagePointer(
+  exec: SqlExecutor,
+  pageId: number,
+  opts?: { sourceIds?: string[] },
+): Promise<TimelinePagePointer | null> {
+  const sourceFilter = opts?.sourceIds === undefined
+    ? sqlFragment``
+    : sqlFragment`AND p.source_id = ANY(${opts.sourceIds}::text[])`;
+  const [page] = (await exec.run(sqlFragment`
+    SELECT p.source_id, p.slug, p.type
+    FROM pages p JOIN sources s ON s.id = p.source_id
+    WHERE p.id = ${pageId} AND p.deleted_at IS NULL AND s.archived IS NOT TRUE
+      ${sourceFilter}
+    LIMIT 1
+  `)).rows as unknown as TimelinePagePointer[];
+  return page ?? null;
+}
 
 export async function addTimelineEntry(
   exec: SqlExecutor,

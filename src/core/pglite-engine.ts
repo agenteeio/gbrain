@@ -57,7 +57,7 @@ import type {
   TakesScorecard, TakesScorecardOpts, CalibrationBucket, CalibrationCurveOpts,
   FactRow, FactInsertStatus,
   NewFact, FactListOpts, RecallFactReadOpts, FactsHealth,
-  SourceRow,
+  SourceRow, TimelinePagePointer,
 } from './engine.ts';
 import { DREAM_VERDICT_TTL_SECONDS, clampSearchLimit, type CycleLockFilter, type TransactionOptions } from './engine.ts';
 import { transactionAborted } from './postgres-engine/transaction-abort.ts';
@@ -2191,6 +2191,10 @@ export class PGLiteEngine implements BrainEngine {
 
   // Timeline
   async addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult> { return runAddEventEntry(this, tx => (tx as PGLiteEngine).engineSql, params, ctx, !this._savedConfig?.database_path || (ctx.live === true && !ctx.managed)); }
+
+  async getTimelinePagePointer(pageId: number, opts?: { sourceIds?: string[] }): Promise<TimelinePagePointer | null> {
+    return timelineImpl.getTimelinePagePointer(unscopedExecutor(this.engineSql, 'timeline: unscoped on master (EO4 inventory)'), pageId, opts);
+  }
 
   async addTimelineEntry(
     slug: string,
