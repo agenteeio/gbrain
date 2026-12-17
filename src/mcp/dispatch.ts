@@ -68,6 +68,7 @@ import { admittedPendingReceipt, isWriteReceipt, publicWriteReceipt, type WriteR
 import { currentVerifiedLocalWriter, readLocalWriter, verifyLocalWriter, withRequestIdentityMemo, withVerifiedLocalRegistration } from '../core/persistence/identity.ts';
 import { frameOverCap, resultTooLargeError } from '../core/egress-budget.ts';
 import { isAIInvocationPolicyError } from '../core/ai/invocation-guard.ts';
+import { addEventSchemaRefusal } from '../core/ops/add-event-refusal.ts';
 
 // WP3: normalization + validation moved to validate-params.ts (direct unit
 // surface). Re-exported here so existing imports/tests keep working.
@@ -1291,7 +1292,11 @@ async function dispatchResolvedCall(
     logVerb(false);
     // [c7] verb validation errors speak the protocol envelope (protocol_version);
     // B3: every op's suggestion names the param's type, choices and an example.
-    const invalid = schemaInvalidParams(op, validationFailure, { remote: opts.remote, transport: dispatchRenderContext(opts).transport === 'http' ? 'http' : 'stdio' }, safeParams);
+    const invalid = schemaInvalidParams(op, validationFailure, {
+      remote: opts.remote,
+      transport: dispatchRenderContext(opts).transport === 'http' ? 'http' : 'stdio',
+      logger: opts.logger,
+    }, safeParams);
     if (isVerb) invalid.protocolVersion = MEMORY_VERBS_VERSION;
     return errorResult(invalid, opts, { op: name });
   }
@@ -1305,6 +1310,10 @@ async function dispatchResolvedCall(
   // warn grace period would commit a row with the misnamed field dropped.
   const unknownParamWarnings = findUnknownParams(op, safeParams);
   if (unknownParamWarnings.length > 0) {
+    if (op.name === 'add_event') {
+      logVerb(false);
+      return errorResult(addEventSchemaRefusal('params', 'invalid_params', opts.logger), opts, { op: name });
+    }
     const strictMode = op.mutating === true ? 'reject' : await resolveStrictParamsMode(engine, opts.config ?? loadConfig());
     // GBRA-431: a misspelled scope or filter on a read would answer unnarrowed, so it rejects in every mode.
     const narrowing = strictMode === 'reject' ? [] : narrowingUnknownParams(unknownParamWarnings, Object.keys(op.params));

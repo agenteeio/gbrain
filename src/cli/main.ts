@@ -56,6 +56,7 @@ import { migrationsNotice, pendingUpgradeMigrationsNotice } from './migrations-n
 import { opError, opOwnsSource } from '../core/ops/contract.ts';
 import { PAGE_MAX_BYTES } from '../core/page-size-policy.ts';
 import { opFlagValue, opParamValue, opStructuredValue } from './op-param-values.ts';
+import { addEventSchemaRefusal } from '../core/ops/add-event-refusal.ts';
 import { parseGlobalFlags, setCliOptions, getCliOptions } from '../core/cli-options.ts';
 import { runCliPreflight } from '../core/cli-preflight.ts';
 import { isBooleanLiteral, isKnownOpFlag } from '../core/op-flag-tokens.ts';
@@ -493,12 +494,15 @@ async function main() {
     const migrationError = migrationCliArgumentError(command, subArgs, rawArgs);
     const unknown = migrationError?.flag ?? validateCommandFlags(command, subArgs);
     if (unknown) {
+      const flagOp = cliOps.get(command) ?? cliAliases.get(command);
+      if (!migrationError && flagOp?.name === 'add_event') {
+        exitCliError(addEventSchemaRefusal('params', 'invalid_params'), command);
+      }
       // Message contract shared with init.ts's in-handler check: lowercase
       // 'unknown flag' on stderr; --json gets one envelope whose legacy keys
       // (status, reason 'invalid_flag', message) are pinned by
       // test/init-migrate-only.test.ts. D1/D3: exit 2 + did-you-mean.
       const message = migrationError?.message ?? `unknown flag ${unknown} for 'gbrain ${command}'`;
-      const flagOp = cliOps.get(command) ?? cliAliases.get(command);
       const curated = findCliCommand(command)?.help;
       const known = curated ? (await curated()).help.flags.map(f => f.name) : CLI_FLAG_REGISTRY[command] ?? Object.keys(flagOp?.params ?? {}).map(k => `--${k.replace(/_/g, '-')}`);
       exitCliError(unknownFlagError(command, unknown, message, known), command, { legacy: { status: 'error', reason: 'invalid_flag', message } });
@@ -587,6 +591,9 @@ async function runSharedOperation(command: string, subArgs: string[], cliOpts: C
   for (const [key, def] of Object.entries(op.params)) {
     if (def.required && params[key] === undefined) {
       if (queryHasAlt && key === 'query') continue;
+      if (op.name === 'add_event') {
+        exitCliError(addEventSchemaRefusal(key, 'missing_required'), command);
+      }
       const cliName = op.cliHints?.name || op.name;
       const positional = op.cliHints?.positional || [];
       const usage = positional.map(p => `<${p}>`).join(' ');
@@ -1151,6 +1158,7 @@ export function parseOpArgs(op: OperationMeta, args: string[]): Record<string, u
         // #5700: a known flag of this command in the value slot is a missing
         // argument, not a value (see op-flag-tokens.ts).
         if (isKnownOpFlag(op, args[i + 1])) {
+          if (op.name === 'add_event') throw addEventSchemaRefusal(key, 'missing_flag_value');
           const flag = `--${key.replace(/_/g, '-')}`;
           const stdinHint = op.cliHints?.stdin === key ? `; omit ${flag} (or put it last) to read stdin` : '';
           throw usageError(`${flag} requires a value, but '${args[i + 1]}' is a flag${stdinHint}.`, `Pass ${flag} a value before the next flag (see \`gbrain ${op.cliHints?.name ?? op.name} --help\`).`);
@@ -1173,6 +1181,8 @@ export function parseOpArgs(op: OperationMeta, args: string[]): Record<string, u
             `Warning: --${key.replace(/_/g, '-')} overwrites the positional value '${String(prevValue)}'.${fileHint}\n`,
           );
         }
+      } else if (op.name === 'add_event') {
+        throw addEventSchemaRefusal(key, 'missing_flag_value');
       }
     } else if (posIdx < positional.length) {
       const key = positional[posIdx++];

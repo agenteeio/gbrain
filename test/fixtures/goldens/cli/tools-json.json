@@ -2,8 +2,8 @@
   "golden": {
     "exitCode": 0,
     "stderr": "",
-    "stdoutBytes": 301562,
-    "stdoutSha256": "a64c392b8c1aa49d823429c8a5e2598b01ee694c449d0d25b889b4b7e7b4856e",
+    "stdoutBytes": 304087,
+    "stdoutSha256": "d0e74f80efb39fe4ab670b3870d88ddb55edddfeb9d0780130070b6e97a90b9e",
     "toolNames": [
       "remember",
       "entity",
@@ -52,6 +52,7 @@
       "wanted_pages",
       "add_timeline_entry",
       "get_timeline",
+      "add_event",
       "get_stats",
       "get_health",
       "run_doctor",
@@ -853,7 +854,7 @@
               "type": "string"
             },
             "source_ids": {
-              "description": "Narrow to these sources (omit or [] for all you can read).",
+              "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
               "items": {
                 "type": "string"
               },
@@ -1845,7 +1846,7 @@
               "type": "string"
             },
             "source_ids": {
-              "description": "Narrow to these sources (omit or [] for all you can read).",
+              "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
               "items": {
                 "type": "string"
               },
@@ -2058,7 +2059,7 @@
               "type": "string"
             },
             "source_ids": {
-              "description": "Narrow to these sources (omit or [] for all you can read).",
+              "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
               "items": {
                 "type": "string"
               },
@@ -3016,7 +3017,7 @@
               "type": "string"
             },
             "source_ids": {
-              "description": "Narrow to these sources (omit or [] for all you can read).",
+              "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
               "items": {
                 "type": "string"
               },
@@ -3033,6 +3034,68 @@
           "type": "object"
         },
         "scope": "read"
+      },
+      {
+        "description": "Add a dated event with a required archive source-page reason link and an optional decision or incident cause page. Replays return the original row and receipt without replacing its detail.",
+        "idempotent": true,
+        "local_only": true,
+        "mutating": true,
+        "name": "add_event",
+        "parameters": {
+          "date": "string",
+          "detail": "string?",
+          "event_page_id": "integer?",
+          "expected_revision": "string?",
+          "force": "boolean?",
+          "slug": "string",
+          "source_page_id": "integer",
+          "summary": "string"
+        },
+        "required_scopes": [],
+        "schema": {
+          "properties": {
+            "date": {
+              "description": "A real YYYY-MM-DD date, year 1900-2199.",
+              "type": "string"
+            },
+            "detail": {
+              "description": "Optional supporting detail.",
+              "type": "string"
+            },
+            "event_page_id": {
+              "description": "Optional positive database page id from 1 through 2,147,483,647 for a readable decision or incident cause.",
+              "type": "integer"
+            },
+            "expected_revision": {
+              "description": "Revision read; omit to merge onto the current page.",
+              "type": "string"
+            },
+            "force": {
+              "description": "Ignore the revision.",
+              "type": "boolean"
+            },
+            "slug": {
+              "description": "Target page slug.",
+              "type": "string"
+            },
+            "source_page_id": {
+              "description": "Positive database page id from 1 through 2,147,483,647 for the readable archive source reason.",
+              "type": "integer"
+            },
+            "summary": {
+              "description": "Nonblank event statement.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "date",
+            "summary",
+            "source_page_id"
+          ],
+          "type": "object"
+        },
+        "scope": "write"
       },
       {
         "description": "Brain statistics (page count, chunk count, etc.) — remote callers see counters confined to their source grant. Pass by (source, type or source,type), since or collapse_aliases for live page counts per group instead, with distinct-slug totals so cross-source twins are not double counted.",
@@ -6920,7 +6983,8 @@
         "parameters": {
           "days": "number?",
           "entities": "string?",
-          "limit": "number?"
+          "limit": "number?",
+          "min_trust": "string?"
         },
         "required_scopes": [],
         "schema": {
@@ -6936,6 +7000,18 @@
             "limit": {
               "description": "Max timeline rows (default 50).",
               "type": "number"
+            },
+            "min_trust": {
+              "description": "Lowest trust tier to return (the connection floor still applies).",
+              "enum": [
+                "user_confirmed",
+                "operator_curated",
+                "tool_observed",
+                "agent_written",
+                "unknown",
+                "external_untrusted"
+              ],
+              "type": "string"
             }
           },
           "required": [],
@@ -7049,7 +7125,7 @@
               "type": "string"
             },
             "source_ids": {
-              "description": "Narrow to these sources (omit or [] for all you can read).",
+              "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
               "items": {
                 "type": "string"
               },
@@ -7478,7 +7554,7 @@
               "type": "string"
             },
             "source_ids": {
-              "description": "Narrow to these sources (omit or [] for all you can read).",
+              "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
               "items": {
                 "type": "string"
               },
@@ -8216,7 +8292,7 @@
               "type": "number"
             },
             "source_ids": {
-              "description": "Narrow to these sources (omit or [] for all you can read).",
+              "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
               "items": {
                 "type": "string"
               },

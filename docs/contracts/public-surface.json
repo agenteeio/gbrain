@@ -2,6 +2,7 @@
   "version": 1,
   "cli-command": [
     "gbrain access",
+    "gbrain add-event",
     "gbrain advisor",
     "gbrain agent",
     "gbrain anomalies",
@@ -226,6 +227,14 @@
     "gbrain write-requests"
   ],
   "cli-flag": [
+    "gbrain add-event --date",
+    "gbrain add-event --detail",
+    "gbrain add-event --event-page-id",
+    "gbrain add-event --expected-revision",
+    "gbrain add-event --force",
+    "gbrain add-event --slug",
+    "gbrain add-event --source-page-id",
+    "gbrain add-event --summary",
     "gbrain apply-migrations --accept-reviewed-inventory",
     "gbrain apply-migrations --acknowledge-no-backup",
     "gbrain apply-migrations --backup-confirmed",
@@ -844,6 +853,7 @@
   "mcp-tool": [
     "abort_page_upload",
     "accept_wakeshift_terms",
+    "add_event",
     "add_link",
     "add_tag",
     "add_timeline_entry",
@@ -1033,6 +1043,14 @@
   "mcp-param": [
     "abort_page_upload.upload_id",
     "accept_wakeshift_terms.terms_version",
+    "add_event.date",
+    "add_event.detail",
+    "add_event.event_page_id",
+    "add_event.expected_revision",
+    "add_event.force",
+    "add_event.slug",
+    "add_event.source_page_id",
+    "add_event.summary",
     "add_link.context",
     "add_link.from",
     "add_link.link_source",
