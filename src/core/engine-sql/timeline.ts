@@ -363,7 +363,7 @@ export async function getTimeline(exec: LegacyUnscopedRead, slug: string, opts?:
     const pagesJoin = opts?.sourceIds?.length || opts?.sourceId
       ? sqlFragment`timeline_entries te JOIN pages p ON p.id = te.page_id`
       : sqlFragment`sources s
-      CROSS JOIN LATERAL (SELECT * FROM pages WHERE source_id = s.id AND slug = ${slug} OFFSET 0) p
+      CROSS JOIN LATERAL (SELECT * FROM pages owner_probe WHERE owner_probe.source_id = s.id AND owner_probe.slug = ${slug} OFFSET 0) p
       JOIN timeline_entries te ON te.page_id = p.id`;
     const rows = (await exec.run(sqlFragment`
       SELECT te.* FROM ${pagesJoin}

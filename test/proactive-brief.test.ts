@@ -45,6 +45,7 @@ import { importFromContent } from '../src/core/import-file.ts';
 import { FACTS_FENCE_BEGIN, FACTS_FENCE_END } from '../src/core/facts-fence.ts';
 import type { GBrainConfig } from '../src/core/config.ts';
 import { proactiveEligibility } from '../src/core/eligibility/registry.ts';
+import { withWriteTrust } from '../src/core/persistence/context.ts';
 
 let engine: PGLiteEngine;
 const HOUR = 60 * 60 * 1000;
@@ -342,6 +343,28 @@ describe('page edits (brains that record a change by editing pages)', () => {
     expect(brief!.text).not.toContain('HIDDEN_PRIVATE_POINTER_TIMELINE');
     expect(brief!.text).not.toContain('HIDDEN_FLAGGED_TIMELINE');
     expect(privateId).not.toBe(visibleId);
+  });
+
+  test('a flagged person is not resolved into a proactive brief', async () => {
+    const slug = 'people/flagged-brief-person';
+    const [pageRow] = await engine.transaction(tx => withWriteTrust(tx, { tier: 'agent_written', origin: null }, async () =>
+      tx.executeRaw<{ id: number }>(`INSERT INTO pages
+        (slug, source_id, type, title, compiled_truth, frontmatter)
+        VALUES ($1, 'default', 'person', 'Flagged Brief Person', 'Flagged Brief Person.', '{}'::jsonb)
+        RETURNING id`, [slug])));
+    await engine.setPageAliases(slug, 'default', [normalizeAlias('Flagged Brief Person')]);
+    await engine.executeRaw(`INSERT INTO write_gate_receipts
+      (target_table, target_id, source_id, content_hash, tier, detector_version, verdict, reason_families)
+      VALUES ('pages', $1::text, 'default', 'flagged-brief-person', 'agent_written', 2, 'flag', ARRAY['standing_instruction']::text[])`, [pageRow!.id]);
+    await engine.setConfig('trust.agent_activation', 'suppress');
+
+    const eligibility = await proactiveEligibility({ engine }, 'hook.user_prompt');
+    const brief = await turnBrief(engine, {
+      sourceId: 'default', prompt: 'Draft a reply to Flagged Brief Person', sessionId: 'flagged-person',
+      eligibility, clock: clock(),
+    });
+
+    expect(brief).toBeNull();
   });
 
   test('an edit and a fact with the same content dedupe to the fact; different content keeps both', async () => {

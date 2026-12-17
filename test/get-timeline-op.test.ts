@@ -99,6 +99,22 @@ describe('get_timeline op', () => {
     });
   });
 
+  test('explicit local owner selection keeps the independently resolved pointer grant', async () => {
+    const ctx = makeCtx();
+    ctx.remote = false;
+    ctx.sourceId = 'default';
+    ctx.auth = undefined;
+    ctx.localFederatedSourceIds = undefined;
+    ctx.localTimelineProvenanceSourceIds = ['default', 'alpha', 'beta'];
+    await getTimeline.handler(ctx, { slug: 'people/alice-example', source_id: 'beta' });
+    const opts = (ctx as typeof ctx & { __calls: Array<{ slug: string; opts?: TimelineOpts & PageReadPolicy }> }).__calls[0]?.opts;
+    expect(opts).toMatchObject({
+      sourceId: 'beta',
+      provenanceSourceIds: ['default', 'alpha', 'beta'],
+      enforceCallerPageAccess: false,
+    });
+  });
+
   test('preserves trusted local all-source provenance when an owner target is named', () => {
     const ctx = makeCtx();
     ctx.remote = false;
@@ -113,7 +129,7 @@ describe('get_timeline op', () => {
 
   test('uses an explicitly admitted remote target when no ambient scalar scope exists', () => {
     const ctx = makeCtx();
-    ctx.sourceId = undefined;
+    Object.assign(ctx, { sourceId: undefined });
     ctx.auth = undefined;
     expect(timelineProvenanceScopeOpts(ctx, { sourceId: 'alpha' })).toEqual({
       provenanceSourceIds: ['alpha'],

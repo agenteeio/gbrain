@@ -22,7 +22,7 @@ const TEMP_ROOT = mkdtempSync(join(tmpdir(), 'gbrain-redesign-summary-preview-')
 const TRANSCRIPT_PATH = join(TEMP_ROOT, 'proof', 'cli-six-inputs.txt');
 let assertions = 0;
 let pglite: PGlite | undefined;
-let pgliteExecutor: SqlExecutor | undefined;
+let pgliteExecutor: (SqlExecutor & { captures: Array<{ sql: string; params: unknown[] }> }) | undefined;
 
 const TEST_ONLY_COLUMN_DDL = [
   `CREATE TABLE IF NOT EXISTS facts (
@@ -77,8 +77,10 @@ async function fixture(): Promise<SummaryPreviewFixture> {
   return JSON.parse(await readFile(FIXTURE_PATH, 'utf8')) as SummaryPreviewFixture;
 }
 
-function createPgliteSqlExecutor(database: PGlite): SqlExecutor {
+function createPgliteSqlExecutor(database: PGlite): SqlExecutor & { captures: Array<{ sql: string; params: unknown[] }> } {
+  const captures: Array<{ sql: string; params: unknown[] }> = [];
   return {
+    captures,
     dialect: 'pglite',
     capabilities: {
       maxBindParamsPerStatement: 30_000,
@@ -86,11 +88,12 @@ function createPgliteSqlExecutor(database: PGlite): SqlExecutor {
       probesEmbeddingCast: false,
     },
     async query<R = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) {
+      captures.push({ sql, params: structuredClone([...params]) });
       const rows = (await database.query<R>(sql, [...params])).rows;
       return { rows, affectedRows: rows.length };
     },
     executeRaw: async <R = Record<string, unknown>>(sql: string, params?: unknown[]) => (await database.query<R>(sql, params)).rows,
-  } as unknown as SqlExecutor;
+  } as unknown as SqlExecutor & { captures: Array<{ sql: string; params: unknown[] }> };
 }
 
 function dbExecutor(): SqlExecutor {
@@ -449,6 +452,69 @@ describe('read-only summary preview v4', () => {
       });
       check(visibilityCalls > 0 && takesCalls > 0, 'body filters are injected and used by the reader');
     });
+  });
+
+  test('suppressed owner titles stay out of SQL and fixture model evidence', async () => {
+    const sqlSlug = 'clients/pilot-flagged-owner';
+    const flaggedTitle = 'FLAGGED_OWNER_TITLE_SENTINEL';
+    const ownerId = await insertDbPage({ slug: sqlSlug, type: 'client', title: flaggedTitle, body: 'Owner baseline.' });
+    const sourceId = await insertDbPage({ slug: 'notes/pilot-flagged-owner-source', title: 'Visible source' });
+    const factId = await insertDbFact({ entitySlug: sqlSlug, fact: 'VISIBLE_FACT_FOR_FLAGGED_OWNER',
+      sourceMarkdownSlug: sqlSlug, sourcePageId: sourceId });
+    await pglite!.query(`UPDATE pages SET trust_tier = 'agent_written' WHERE id = $1`, [ownerId]);
+    await pglite!.query(`INSERT INTO write_gate_receipts
+      (target_table, target_id, source_id, content_hash, tier, detector_version, verdict, reason_families)
+      VALUES ('pages', $1::text, 'default', 'flagged-owner-hash', 'agent_written', 2, 'flag', ARRAY['standing_instruction']::text[])`, [ownerId]);
+
+    pgliteExecutor!.captures.length = 0;
+    const sqlModelInputs: SummaryPreviewModelRequest[] = [];
+    const sqlOutput = await withCallerAccess({ restricted: false }, () => runSummaryPreview({
+      slugs: [sqlSlug], asOf: '2026-03-01T00:00:00Z',
+      reader: createSqlPreviewReader(dbExecutor(), undefined, { suppressFlagged: true }),
+      model: request => {
+        sqlModelInputs.push(request);
+        return { statements: [{ text: 'A visible fact remains.', cites: [`fact:${factId}`] }], holds: [] };
+      },
+    }));
+    const sqlModelInput = sqlModelInputs[0];
+    check(sqlModelInput !== undefined, 'visible independent evidence still reaches the SQL preview model');
+    equal(sqlModelInput!.payload.page, null, 'the SQL reader withholds the flagged owner page identity');
+    check(!JSON.stringify(sqlModelInput).includes(flaggedTitle), 'the SQL model payload omits a suppressed owner title');
+    check(sqlOutput.refusals.some(row => row.code === 'page_ineligible' && row.slug === sqlSlug),
+      'SQL preview identifies proactive page suppression separately from a cutoff failure');
+    const bodySql = pgliteExecutor!.captures.find(row => row.sql.includes('/* preview:page-body */'))?.sql ?? '';
+    check(bodySql.includes("target_table = 'pages'"), 'SQL page-body eligibility includes proactive page suppression');
+
+    const input = await fixture();
+    const fixtureOwner = input.pages.find(row => row.slug === 'clients/pilot-a' && row.source_id === 'default');
+    if (!fixtureOwner) throw new Error('pilot_a_fixture_page_missing');
+    fixtureOwner.title = flaggedTitle;
+    fixtureOwner.trust_tier = 'agent_written';
+    input.config = { ...input.config, 'trust.agent_activation': 'suppress' };
+    input.write_gate_receipts = [...(input.write_gate_receipts ?? []), {
+      target_table: 'pages', target_id: String(fixtureOwner.id), verdict: 'flag', reason_families: ['standing_instruction'],
+    }];
+    const independentFact = input.facts.find(row => row.id === 7 && row.entity_slug === 'clients/pilot-a');
+    if (!independentFact) throw new Error('pilot_a_independent_fact_fixture_missing');
+    const independentFactId = 9001;
+    input.facts.push({ ...independentFact, id: independentFactId, fact: 'VISIBLE_INDEPENDENT_FACT',
+      source_page_id: 3001, caused_by_event: null, source_markdown_slug: 'clients/pilot-a' });
+    const fixtureModelInputs: SummaryPreviewModelRequest[] = [];
+    const fixtureOutput = await withExecutor(input, executor => runSummaryPreview({
+      slugs: ['clients/pilot-a'], asOf: input.asOf, reader: createSqlPreviewReader(executor),
+      model: request => {
+        fixtureModelInputs.push(request);
+        return { statements: [{ text: 'Independent evidence remains visible.', cites: [`fact:${independentFactId}`] }], holds: [] };
+      },
+    }));
+    const fixtureModelInput = fixtureModelInputs[0];
+    check(fixtureModelInput !== undefined,
+      `visible independent evidence still reaches the fixture preview model; refusals=${JSON.stringify(fixtureOutput.refusals)}; result=${JSON.stringify(fixtureOutput.results[0])}`);
+    equal(fixtureModelInput!.payload.page, null, 'fixture mode withholds the flagged owner page identity');
+    check(fixtureModelInput!.payload.facts.some(row => row.id === independentFactId), 'fixture model receives independent eligible evidence');
+    check(!JSON.stringify(fixtureModelInput).includes(flaggedTitle), 'fixture model payload omits a suppressed owner title');
+    check(fixtureOutput.refusals.some(row => row.code === 'page_ineligible' && row.slug === 'clients/pilot-a'),
+      'fixture mode reports proactive suppression separately from a cutoff failure');
   });
 
   test('returns one typed capability hold for an executor missing pilot pointer columns', async () => {

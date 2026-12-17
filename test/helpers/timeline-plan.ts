@@ -29,3 +29,8 @@ export async function timelinePageScans(engine: BrainEngine, slug: string, opts?
   walk(((typeof raw === 'string' ? JSON.parse(raw) : raw) as { Plan: Record<string, unknown> }[])[0].Plan);
   return scans;
 }
+
+/** PostgreSQL may suffix repeated physical aliases while expanding the three pointer subqueries. */
+export function isTimelinePointerScan(scan: PlanScan): boolean {
+  return /^provenance_(?:source|event)(?:_\d+)?$/.test(scan.alias ?? '');
+}

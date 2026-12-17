@@ -795,6 +795,13 @@ export interface OperationContext {
    */
   localFederatedSourceIds?: string[];
   /**
+   * Trusted-local pointer grant for timeline reads, computed from the resolved
+   * source before an owner target is narrowed. Kept separate from
+   * `localFederatedSourceIds` so an explicit `--source` does not widen other
+   * unqualified reads.
+   */
+  localTimelineProvenanceSourceIds?: string[];
+  /**
    * N2-2 — true when the trusted local CLI (src/cli.ts makeContext) resolved
    * `sourceId` from a non-explicit tier (local_path / brain_default /
    * sole_non_default / seed_default, or the pre-init 'default' fallback), i.e.

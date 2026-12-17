@@ -415,12 +415,26 @@ async function readEvidenceUnchecked(
     WHERE p.id = $1 AND p.source_id = $2 AND p.deleted_at IS NULL
       AND p.body_storage <> 'segmented'
       AND ${pageVisibilitySql(filters, 'p')}
+      AND ${pageEligibleSql('p', eligibility)}
       AND p.created_at <= $3::timestamptz AND p.updated_at <= $3::timestamptz
     LIMIT 1`, [pageId, PAGE_SOURCE, asOf]);
   const pageBodyEligible = bodyRows.some(row => safeId(row.id) === pageId);
+  const bodyPolicyRows = pageBodyEligible ? [] : await queryRows<RawRow>(executor, `/* preview:page-body-policy */
+    SELECT p.id FROM pages p
+    JOIN sources page_source ON page_source.id = p.source_id AND page_source.archived IS NOT TRUE
+    WHERE p.id = $1 AND p.source_id = $2 AND p.deleted_at IS NULL
+      AND p.body_storage <> 'segmented'
+      AND ${pageVisibilitySql(filters, 'p')}
+      AND ${pageEligibleSql('p', eligibility)}
+    LIMIT 1`, [pageId, PAGE_SOURCE]);
+  const pagePolicyEligible = bodyPolicyRows.some(row => safeId(row.id) === pageId);
   const visiblePage = pageBodyEligible ? page : null;
   const refusals: PreviewRefusal[] = [];
-  if (!pageBodyEligible) refusals.push(refusal(slug, 'page_body_after_cutoff', 'The current summary body was not present by the cutoff and was withheld from model evidence.'));
+  if (!pageBodyEligible) {
+    refusals.push(pagePolicyEligible
+      ? refusal(slug, 'page_body_after_cutoff', 'The current summary body was not present by the cutoff and was withheld from model evidence.')
+      : refusal(slug, 'page_ineligible', 'The page failed the proactive trust eligibility policy and was withheld from model evidence.'));
+  }
 
   const factRead = await readFacts(executor, slug, asOf, eligibility);
   const pageSizes = factRead.pageSizes;

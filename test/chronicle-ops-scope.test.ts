@@ -20,6 +20,7 @@ import { PGLiteEngine } from '../src/core/pglite-engine.ts';
 import { resetPgliteState } from './helpers/reset-pglite.ts';
 import { operations, type OperationContext } from '../src/core/operations.ts';
 import { fenceTranscriptText } from '../src/core/search/transcript-quote.ts';
+import { withCallerAccess } from '../src/core/search/private-visibility.ts';
 
 let engine: PGLiteEngine;
 
@@ -28,6 +29,7 @@ const chronicle_on_this_day = operations.find(o => o.name === 'chronicle_on_this
 const chronicle_since = operations.find(o => o.name === 'chronicle_since')!;
 const chronicle_last_seen = operations.find(o => o.name === 'chronicle_last_seen')!;
 const volunteer_chronicle = operations.find(o => o.name === 'volunteer_chronicle')!;
+const get_timeline = operations.find(o => o.name === 'get_timeline')!;
 
 function ctxOf(overrides: Partial<OperationContext> = {}): OperationContext {
   return {
@@ -290,6 +292,36 @@ describe('chronicle ops: srcalpha scope never surfaces srcbeta identity', () => 
     expect(JSON.stringify(proactive)).not.toContain('FLAGGED_PROACTIVE_CHRONICLE_SENTINEL');
     const explicit = await chronicle_day.handler(remoteScalar(), { date: ANCHOR });
     expect(JSON.stringify(explicit)).toContain('FLAGGED_PROACTIVE_CHRONICLE_SENTINEL');
+  });
+
+  test('local orientation rechecks current readers while explicit owner timeline inspection remains available', async () => {
+    const pointerId = await insertPage({
+      slug: 'notes/orientation-reader-pointer', type: 'note', sourceId: 'srcalpha',
+      frontmatter: '{"readable_by":["alice-example"]}',
+    });
+    await engine.executeRaw(`UPDATE pages SET page_readers = ARRAY['member:alice-example']::text[] WHERE id = $1`, [pointerId]);
+    const [owner] = await engine.executeRaw<{ id: number }>(
+      `SELECT id FROM pages WHERE source_id = 'srcalpha' AND slug = 'meetings/alpha-sync'`);
+    await engine.executeRaw(`INSERT INTO timeline_entries
+      (page_id, date, source, summary, detail, source_page_id)
+      VALUES ($1, $2::date, 'fixture', 'CONTROL_MARKER', '', NULL),
+        ($1, $2::date, 'fixture', 'ACCESS_CHANGE_ALLOWED_MARKER', '', $3)`, [owner!.id, ANCHOR, pointerId]);
+
+    const alice = { identity: ['member:alice-example'], hidePrivate: true, restricted: true, applyRemoteReadPolicy: true };
+    const before = await withCallerAccess(alice, () => volunteer_chronicle.handler(localAlpha(), VOL_ARGS));
+    expect(JSON.stringify(before)).toContain('CONTROL_MARKER');
+    expect(JSON.stringify(before)).toContain('ACCESS_CHANGE_ALLOWED_MARKER');
+
+    await engine.executeRaw(`UPDATE pages
+      SET frontmatter = jsonb_set(frontmatter, '{readable_by}', '["bob-example"]'::jsonb),
+          page_readers = ARRAY['member:bob-example']::text[]
+      WHERE id = $1`, [pointerId]);
+    const after = await withCallerAccess(alice, () => volunteer_chronicle.handler(localAlpha(), VOL_ARGS));
+    expect(JSON.stringify(after)).toContain('CONTROL_MARKER');
+    expect(JSON.stringify(after)).not.toContain('ACCESS_CHANGE_ALLOWED_MARKER');
+
+    const ownerInspection = await get_timeline.handler(localAlpha(), { slug: 'meetings/alpha-sync' });
+    expect(JSON.stringify(ownerInspection)).toContain('ACCESS_CHANGE_ALLOWED_MARKER');
   });
 });
 

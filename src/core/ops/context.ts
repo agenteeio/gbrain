@@ -1036,7 +1036,9 @@ export function timelineProvenanceScopeOpts(
   if (ctx.remote === false && ctx.sourceId === ALL_SOURCES) {
     return { provenanceUnscoped: true, enforceCallerPageAccess: false };
   }
-  const resolved = federatedSearchScope(ctx);
+  const resolved = ctx.remote === false && ctx.localTimelineProvenanceSourceIds !== undefined
+    ? { sourceIds: ctx.localTimelineProvenanceSourceIds }
+    : federatedSearchScope(ctx);
   const ids = resolved.sourceIds !== undefined
     ? [...resolved.sourceIds]
     : resolved.sourceId !== undefined

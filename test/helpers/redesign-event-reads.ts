@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import type { BrainEngine } from '../../src/core/engine.ts';
+import { operationsByName, type OperationContext } from '../../src/core/operations.ts';
+import { withWriteTrust } from '../../src/core/persistence/context.ts';
 import { withCallerAccess } from '../../src/core/search/private-visibility.ts';
 
 const ALPHA = 'redesign-alpha';
@@ -64,6 +66,7 @@ export async function assertRedesignEventReadFiltering(engine: BrainEngine): Pro
   const gonePointer = await page(engine, ALPHA, 'notes/gone-pointer');
   const alicePointer = await page(engine, ALPHA, 'notes/alice-pointer', ['alice-example']);
   const restrictedOwner = await page(engine, ALPHA, 'people/redesign-restricted-owner', ['alice-example']);
+  const betaOwnerId = await page(engine, BETA, OWNER);
   const crossSourceIds = [
     await event(engine, ownerId, '2026-06-18', 'HIDDEN_SOURCE_POINTER', { source_page_id: betaPointer }),
     await event(engine, ownerId, '2026-06-18', 'HIDDEN_CAUSE_PAGE_POINTER', { caused_by_event: betaPointer }),
@@ -135,8 +138,8 @@ export async function assertRedesignEventReadFiltering(engine: BrainEngine): Pro
   assert(!(await bobOwnerRead).some(row => Number(row.id) === restrictedOwnerEvent), 'an excluded owner-page reader cannot inspect its timeline');
 
   const flaggedFallback = await event(engine, ownerId, '2026-06-21', 'VISIBLE_AFTER_FLAGGED_PROJECTION');
-  const flagged = await event(engine, ownerId, '2026-06-21', 'FLAGGED_PROJECTION');
-  await engine.executeRaw('UPDATE timeline_entries SET trust_tier = $1 WHERE id = $2', ['agent_written', flagged]);
+  const flagged = await engine.transaction(tx => withWriteTrust(tx, { tier: 'agent_written', origin: null },
+    () => event(tx, ownerId, '2026-06-21', 'FLAGGED_PROJECTION')));
   await engine.executeRaw(`INSERT INTO write_gate_receipts
     (target_table, target_id, source_id, content_hash, tier, detector_version, verdict, reason_families)
     VALUES ('timeline_entries', $1::text, $2, 'fixture-hash', 'agent_written', 2, 'flag', ARRAY['standing_instruction']::text[])`, [flagged, ALPHA]);
@@ -161,4 +164,41 @@ export async function assertRedesignEventReadFiltering(engine: BrainEngine): Pro
   const bobScope = withCallerAccess({ identity: ['member:bob-example'], hidePrivate: true, restricted: true, applyRemoteReadPolicy: true },
     () => engine.getTimeline(OWNER, { ...narrow, after: '2026-06-22', before: '2026-06-22' }));
   assert((await bobScope).some(row => Number(row.id) === readerEvent), 'the newly admitted reader can still inspect the stored row');
+
+  const betaOnly = await event(engine, betaOwnerId, '2026-06-23', 'B_ONLY_CONTROL');
+  const betaToAlpha = await event(engine, betaOwnerId, '2026-06-23', 'B_TO_A_POINTER', { source_page_id: alphaPointer });
+  const betaToGamma = await event(engine, betaOwnerId, '2026-06-23', 'B_TO_C_POINTER', { source_page_id: gammaPointer });
+  const alphaOwnerSentinel = await event(engine, ownerId, '2026-06-23', 'A_OWNER_SENTINEL');
+  const betaOwnerGrant = await engine.getTimeline(OWNER, {
+    sourceId: BETA, provenanceSourceIds: [ALPHA, BETA], excludePrivate: true, enforceCallerPageAccess: true,
+  });
+  const betaOwnerSummaries = betaOwnerGrant.map(row => row.summary);
+  assert(betaOwnerGrant.some(row => Number(row.id) === betaOnly), 'the beta owner keeps its source-local row');
+  assert(betaOwnerGrant.some(row => Number(row.id) === betaToAlpha), 'the beta owner keeps an independently granted alpha pointer');
+  assert(!betaOwnerGrant.some(row => Number(row.id) === betaToGamma), 'a gamma pointer outside the grant withholds its beta row');
+  assert(!betaOwnerGrant.some(row => Number(row.id) === alphaOwnerSentinel), 'the beta owner selection excludes the alpha owner sentinel');
+  assert(!betaOwnerSummaries.includes('B_TO_C_POINTER') && !betaOwnerSummaries.includes('A_OWNER_SENTINEL'));
+  const betaOnlyGrant = await engine.getTimeline(OWNER, {
+    sourceId: BETA, provenanceSourceIds: [BETA], excludePrivate: true, enforceCallerPageAccess: true,
+  });
+  assert(betaOnlyGrant.some(row => Number(row.id) === betaOnly), 'a beta-only reader keeps the beta-only control');
+  assert(!betaOnlyGrant.some(row => Number(row.id) === betaToAlpha), 'a beta-only reader cannot inspect the alpha pointer row');
+
+  const orientContext = {
+    engine,
+    config: {},
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+    dryRun: false,
+    remote: false,
+    sourceId: BETA,
+    localTimelineProvenanceSourceIds: [ALPHA, BETA],
+  } as unknown as OperationContext;
+  const operationRows = await operationsByName.get_timeline.handler(orientContext, {
+    slug: OWNER, after: '2026-06-23', before: '2026-06-23',
+  }) as Array<{ summary: string }>;
+  const operationSummaries = operationRows.map(row => row.summary);
+  assert(operationSummaries.includes('B_ONLY_CONTROL'), 'get_timeline keeps the selected B owner row');
+  assert(operationSummaries.includes('B_TO_A_POINTER'), 'get_timeline keeps an independently authorized A pointer');
+  assert(!operationSummaries.includes('B_TO_C_POINTER'), 'get_timeline withholds a C pointer outside the grant');
+  assert(!operationSummaries.includes('A_OWNER_SENTINEL'), 'get_timeline keeps the B owner selection separate from A');
 }

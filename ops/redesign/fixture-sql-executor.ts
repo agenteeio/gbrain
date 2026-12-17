@@ -138,7 +138,17 @@ class PreviewFixtureSqlExecutor implements SqlExecutor {
     if (tag === 'page-body') {
       const [pageId, sourceId, asOf] = params;
       return result<T>(this.fixture.pages.filter(row => row.id === pageId && row.source_id === sourceId
-        && visiblePage(this.fixture, row) && epoch(row.created_at) <= epoch(asOf) && epoch(row.updated_at) <= epoch(asOf))
+        && isPageLive(this.fixture, row) && isPageVisible(row) && row.body_storage !== 'segmented'
+        && isEligible(this.fixture, 'pages', row)
+        && epoch(row.created_at) <= epoch(asOf) && epoch(row.updated_at) <= epoch(asOf))
+        .map(row => ({ id: row.id })));
+    }
+
+    if (tag === 'page-body-policy') {
+      const [pageId, sourceId] = params;
+      return result<T>(this.fixture.pages.filter(row => row.id === pageId && row.source_id === sourceId
+        && isPageLive(this.fixture, row) && isPageVisible(row) && row.body_storage !== 'segmented'
+        && isEligible(this.fixture, 'pages', row))
         .map(row => ({ id: row.id })));
     }
 

@@ -1377,12 +1377,13 @@ export async function makeContext(engine: BrainEngine, params: Record<string, un
   // (src/core/ops/context.ts), which widens only an unqualified read with no
   // OAuth grant; remote transports compute the same field for no-grant tokens.
   let localFederated: string[] | undefined;
+  let localTimelineProvenance: string[] | undefined;
   let sourceImplicit = true;
   // params.source is set when a CLI flag was parsed for the op (rare; most
   // CLI ops don't take --source). Falls through to env/dotfile/path-match.
   // An op that owns `source` (opOwnsSource) receives it as its own param.
   const explicit = op && opOwnsSource(op) ? null : (params.source as string | undefined) ?? null;
-  const { resolveSourceWithTier, localFederatedSourceIds, SourceTargetError } = await import('../core/source-resolver.ts');
+  const { resolveSourceWithTier, localFederatedSourceIds, localTimelineProvenanceSourceIds, SourceTargetError } = await import('../core/source-resolver.ts');
   try {
     // GBRA-156: the source resolution reads config through the table the connect-time merge already read.
     const { commandStartupConfig, withRequestConfigSnapshot } = await import('../core/config-snapshot.ts');
@@ -1391,6 +1392,9 @@ export async function makeContext(engine: BrainEngine, params: Record<string, un
       sourceId = resolved.source_id;
       sourceImplicit = resolved.tier !== 'flag' && resolved.tier !== 'env' && resolved.tier !== 'dotfile';
       localFederated = await localFederatedSourceIds(engine, resolved.source_id, resolved.tier);
+      if (resolved.source_id !== '__all__') {
+        localTimelineProvenance = localFederated ?? await localTimelineProvenanceSourceIds(engine, resolved.source_id);
+      }
     }, commandStartupConfig(engine));
   } catch (err) {
     // #1712: an EXPLICIT --source that fails to resolve (invalid id, or a
@@ -1473,6 +1477,7 @@ export async function makeContext(engine: BrainEngine, params: Record<string, un
     // brain (that would be an untrusted-caller cross-brain hole over MCP).
     brainId: activeBrainId,
     ...(localFederated ? { localFederatedSourceIds: localFederated } : {}),
+    ...(localTimelineProvenance ? { localTimelineProvenanceSourceIds: localTimelineProvenance } : {}),
     ...(sourceImplicit ? { localSourceImplicit: true } : {}),
     // T15/FOV-1: capture the retrieval meta for formatResult's empty-result
     // render (the local-engine twin of the MCP _meta.retrieval channel).

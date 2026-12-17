@@ -27,7 +27,7 @@ import { buildEntityCard } from '../../src/core/verbs/entity-card.ts';
 import { hasDatabase, setupDB, setupLegacyEmbeddingDB, teardownDB, getEngine } from './helpers.ts';
 import { TRAVERSE_PATH_ROW_CAP } from '../../src/core/engine-constants.ts';
 import { DENSE_HUB_SLUG, DENSE_HUB_SPOKES, seedDenseHub } from '../helpers/dense-hub.ts';
-import { timelinePageScans } from '../helpers/timeline-plan.ts';
+import { isTimelinePointerScan, timelinePageScans } from '../helpers/timeline-plan.ts';
 
 const SKIP_PG = !hasDatabase();
 const describeBoth = SKIP_PG ? describe.skip : describe;
@@ -1589,14 +1589,14 @@ describeBoth('Engine parity — unscoped getTimeline plan (Cat7-1)', () => {
     expect((await pgEngine.getTimeline('people/person-7')).map(e => e.summary)).toEqual(['beta event', 'default event']);
   });
 
-  test('both engines use composite owner probes and page-id provenance probes', async () => {
+  test('both engines use composite owner probes and all three page-id provenance probes', async () => {
     for (const eng of [pgEngine, pgliteEngine]) {
       for (const slug of ['people/person-7', 'people/person-500']) {
         const scans = await timelinePageScans(eng, slug);
-        const ownerScans = scans.filter(scan => scan.alias === 'p');
-        const pointerScans = scans.filter(scan => scan.alias === 'provenance_source' || scan.alias === 'provenance_event');
+        const ownerScans = scans.filter(scan => scan.alias === 'owner_probe');
+        const pointerScans = scans.filter(isTimelinePointerScan);
         expect(ownerScans.length).toBeGreaterThan(0);
-        expect(pointerScans.length).toBeGreaterThan(0);
+        expect(pointerScans.length).toBe(3);
         for (const scan of ownerScans) {
           expect(scan.node).toMatch(/Index/);
           expect(scan.cond).toContain('source_id');

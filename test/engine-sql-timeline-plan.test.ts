@@ -13,7 +13,7 @@
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { PGLiteEngine } from '../src/core/pglite-engine.ts';
-import { timelinePageScans } from './helpers/timeline-plan.ts';
+import { isTimelinePointerScan, timelinePageScans } from './helpers/timeline-plan.ts';
 
 let engine: PGLiteEngine;
 beforeAll(async () => {
@@ -31,10 +31,10 @@ afterAll(async () => { await engine.disconnect(); });
 test('with planner statistics the unscoped read probes pages by (source_id, slug), never by slug alone', async () => {
   for (const slug of ['people/person-7', 'people/person-500']) {
     const scans = await timelinePageScans(engine, slug);
-    const ownerScans = scans.filter(scan => scan.alias === 'p');
-    const pointerScans = scans.filter(scan => scan.alias === 'provenance_source' || scan.alias === 'provenance_event');
+    const ownerScans = scans.filter(scan => scan.alias === 'owner_probe');
+    const pointerScans = scans.filter(isTimelinePointerScan);
     expect(ownerScans.length).toBeGreaterThan(0);
-    expect(pointerScans.length).toBeGreaterThan(0);
+    expect(pointerScans.length).toBe(3);
     for (const scan of ownerScans) {
       expect(scan.node).toMatch(/Index/);
       expect(scan.cond).toContain('source_id');
