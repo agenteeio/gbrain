@@ -565,7 +565,9 @@ test('is idempotent on a second run and repairs a fact-only crash state', async 
   expect(rows.id).toBeGreaterThan(0);
   const recovered = await run(crash.page, { apply: true });
   expect(recovered).toMatchObject({ pages_migrated: 1, facts_inserted: 0, facts_existing: 1, archive_created: 1, failures: 0 });
-  expect((await factFor(crash))?.source_page_id).toBe((await engine.getPage(crash.page.slug, { sourceId: ARCHIVE_SOURCE }))?.id);
+  const archive = await engine.getPage(crash.page.slug, { sourceId: ARCHIVE_SOURCE });
+  if (!archive) throw new Error('recovered_archive_missing');
+  expect((await factFor(crash))?.source_page_id).toBe(Number(archive.id));
   expect((await engine.getPage(crash.page.slug, { sourceId: DEFAULT_SOURCE, includeDeleted: true }))?.deleted_at).toBeTruthy();
 });
 
