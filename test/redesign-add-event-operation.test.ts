@@ -13,6 +13,7 @@ import { buildOperationContext, dispatchToolCall } from '../src/mcp/dispatch.ts'
 import { withCallerAccess } from '../src/core/search/private-visibility.ts';
 import { runCall } from '../src/commands/call.ts';
 import { runCli } from './helpers/cli-spawn.ts';
+import { withEnv } from './helpers/with-env.ts';
 
 const operation = operations.find(candidate => candidate.name === 'add_event')!;
 const scratchDirs: string[] = [];
@@ -193,13 +194,8 @@ describe('add_event operation boundary', () => {
       const f = await fixture(engine, binding === 'env' ? 'stdio-env' : 'stdio-file');
       const cwd = mkdtempSync(join(tmpdir(), `gbrain-add-event-${binding}-`));
       scratchDirs.push(cwd);
-      const previousSource = process.env.GBRAIN_SOURCE;
-      try {
-        if (binding === 'env') process.env.GBRAIN_SOURCE = f.targetSourceId;
-        else {
-          delete process.env.GBRAIN_SOURCE;
-          writeFileSync(join(cwd, '.gbrain-source'), f.targetSourceId);
-        }
+      await withEnv({ GBRAIN_SOURCE: binding === 'env' ? f.targetSourceId : undefined }, async () => {
+        if (binding === 'dotfile') writeFileSync(join(cwd, '.gbrain-source'), f.targetSourceId);
         const { resolveMcpStdioSourceScope } = await import('../src/mcp/server.ts');
         const scope = await resolveMcpStdioSourceScope(engine, cwd);
         expect(scope.tier).toBe(binding === 'env' ? 'env' : 'dotfile');
@@ -219,35 +215,34 @@ describe('add_event operation boundary', () => {
         expect(result.isError).not.toBe(true);
         expect(JSON.parse(result.content[0]?.text ?? '{}')).toMatchObject({ inserted: true, source_page_id: f.archivePageId });
         expect(await countRows(engine, f)).toBe(1);
-      } finally {
-        if (previousSource === undefined) delete process.env.GBRAIN_SOURCE;
-        else process.env.GBRAIN_SOURCE = previousSource;
-      }
+      });
     });
   }
 
-  test('gbrain call --source admits a federated archive pointer for add_event', async () => {
+  test('gbrain call --source admits a federated archive pointer for add_event', async () => withEnv({
+    GBRAIN_HOME: scratch,
+    GBRAIN_SOURCE: undefined,
+  }, async () => {
     const f = await fixture(engine, 'cli');
-    const previousHome = process.env.GBRAIN_HOME;
-    const previousSource = process.env.GBRAIN_SOURCE;
     const output: string[] = [];
-    try {
-      process.env.GBRAIN_HOME = scratch;
-      delete process.env.GBRAIN_SOURCE;
-      await runCall(engine, [
-        '--source', f.targetSourceId,
-        'add_event',
-        JSON.stringify(params(f, 'Explicit CLI source event')),
-      ], async payload => { output.push(payload); });
-      expect(output).toHaveLength(1);
-      expect(JSON.parse(output[0]!)).toMatchObject({ inserted: true, source_page_id: f.archivePageId });
-      expect(await countRows(engine, f)).toBe(1);
-    } finally {
-      if (previousHome === undefined) delete process.env.GBRAIN_HOME;
-      else process.env.GBRAIN_HOME = previousHome;
-      if (previousSource === undefined) delete process.env.GBRAIN_SOURCE;
-      else process.env.GBRAIN_SOURCE = previousSource;
-    }
+    await runCall(engine, [
+      '--source', f.targetSourceId,
+      'add_event',
+      JSON.stringify(params(f, 'Explicit CLI source event')),
+    ], async payload => { output.push(payload); });
+    expect(output).toHaveLength(1);
+    expect(JSON.parse(output[0]!)).toMatchObject({ inserted: true, source_page_id: f.archivePageId });
+    expect(await countRows(engine, f)).toBe(1);
+  }));
+
+  test('getTimelinePagePointer returns only an active page inside the admitted source set', async () => {
+    const f = await fixture(engine, 'pointer');
+    await expect(engine.getTimelinePagePointer(f.archivePageId, { sourceIds: [f.archiveSourceId] })).resolves.toEqual({
+      source_id: f.archiveSourceId,
+      slug: `archive/${f.suffix}`,
+      type: 'source',
+    });
+    await expect(engine.getTimelinePagePointer(f.archivePageId, { sourceIds: [f.targetSourceId] })).resolves.toBeNull();
   });
 
   test('on disk PGLite writes, reads back pointers and attribution, and replays without changing detail or receipt', async () => {
