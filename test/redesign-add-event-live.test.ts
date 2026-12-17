@@ -286,6 +286,12 @@ describe('addEventLive on local on-disk PGLite', () => {
     expect(await rowCount(db, ownerOnly.targetSlug, ownerOnly.targetSourceId)).toBe(0);
     expect(await gateReceiptCount(db, ownerOnly.targetSourceId)).toBe(0);
 
+    const publicAfterOwnerOnly = await scopedLiveFixture(db, 'public-after-owner-only');
+    const publicWrite = await addEventLive(db, publicAfterOwnerOnly.params('Public target remains readable'), newAttribution(), trust,
+      publicAfterOwnerOnly.requirements);
+    expect(publicWrite).toMatchObject({ inserted: true });
+    expect(await rowCount(db, publicAfterOwnerOnly.targetSlug, publicAfterOwnerOnly.targetSourceId)).toBe(1);
+
     const folderTargetSourceId = 'memory-target-folder-rule';
     await db.executeRaw('INSERT INTO sources (id, name) VALUES ($1, $1) ON CONFLICT (id) DO NOTHING', [folderTargetSourceId]);
     await db.executeRaw('INSERT INTO access_policy_state(source_id) VALUES ($1) ON CONFLICT DO NOTHING', [folderTargetSourceId]);

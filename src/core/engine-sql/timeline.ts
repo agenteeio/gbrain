@@ -25,6 +25,7 @@ import { callerAccessAllowedSql, privatePagesFilterForCaller, privateTimelineEve
 import { PageMissingError } from '../engine-errors.ts';
 import type { SqlExecutor } from './executor.ts';
 import type { LegacyUnscopedRead } from './brands.ts';
+import { withEngineScope } from '../engine-scope.ts';
 import { pageEligibleSql, projectionEligibleSql } from '../eligibility/sql.ts';
 import { sqlFragment, trustedSql, type SqlFragment } from './fragment.ts';
 import { isCalendarDate } from '../link-validity.ts';
@@ -515,7 +516,7 @@ async function addLiveEventEntrySql(
   params: AddEventEntryParams,
   options: AddEventEntrySqlLiveOptions,
 ): Promise<AddEventEntryResult> {
-  const resolved = await resolveLiveEvent(exec, engine, params, options.requirements);
+  const resolved = await withEngineScope(engine, () => resolveLiveEvent(exec, engine, params, options.requirements));
   if ('code' in resolved) return resolved;
   const first = await timelineLiveReplayRow(exec, resolved.target.id, resolved.date, resolved.summary);
   if (first && !livePointersMatch(first, resolved.sourcePage.id, resolved.causePageId, resolved.source)) {
