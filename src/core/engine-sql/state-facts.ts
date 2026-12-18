@@ -4,7 +4,9 @@ import type { SetStateFactEntryHold, SetStateFactEntryLiveRequirements, SetState
 import { hasReaders } from '../access/principals.ts';
 import { ownerOnlyFactSql, ownerOnlyForm, ownerOnlyPageSql } from '../access/owner-only.ts';
 import { schemaVersionSeen } from '../migrate-pending.ts';
-import { isPrivacyDerivationPrivate, isPrivacyPrivatePage } from '../search/private-visibility.ts';
+import { folderRestricted, isPrivacyDerivationPrivate, isPrivacyPrivatePage, privacyPartSql } from '../search/private-visibility.ts';
+import { supersessionGuarded } from '../trust/supersede-handlers.ts';
+import type { TrustTier } from '../trust/tier.ts';
 import type { SqlExecutor } from './executor.ts';
 import { sqlFragment, trustedSql } from './fragment.ts';
 
@@ -21,6 +23,7 @@ interface StatePage {
 }
 
 interface StatePageAccess {
+  privacy_private: boolean;
   origin_restricted: boolean;
   owner_only: boolean;
   pending_folder: boolean;
@@ -40,6 +43,7 @@ interface SupersededFact {
   caused_by_event: number | null;
   valid_from: Date | string;
   owner_only: boolean;
+  trust_tier: string;
 }
 
 export type SetStateFactCheck =
@@ -81,7 +85,18 @@ function memoryPage(page: StatePage): boolean {
 function listState(value: unknown): 'none' | 'some' | 'invalid' {
   if (value === null || value === undefined) return 'none';
   if (!Array.isArray(value)) return 'invalid';
-  return value.length === 0 ? 'none' : 'some';
+  return 'some';
+}
+
+function opaquePointerHold(
+  result: SetStateFactEntryHold | null,
+  field: SetStateFactEntryHold['field'],
+  remote: boolean,
+): SetStateFactEntryHold | null {
+  if (!result || !remote) return result;
+  return ['cross_source_refused', 'page_not_public', 'page_not_readable', 'archive_page_invalid'].includes(result.code)
+    ? hold('page_unavailable', field)
+    : result;
 }
 
 async function pageBySlug(exec: SqlExecutor, slug: string, sourceId: string): Promise<StatePage | null> {
@@ -115,24 +130,29 @@ async function publicAndReadable(
   try {
     const form = ownerOnlyForm(schemaVersionSeen(engine));
     const ownerOnly = trustedSql(ownerOnlyPageSql('p', form));
+    const privatePage = trustedSql(privacyPartSql('p'));
     const [access] = (await exec.run(sqlFragment`SELECT
+        COALESCE(NOT ${privatePage}, true) AS privacy_private,
         COALESCE(gbrain_access_origin_restricted(p.id, p.source_id, p.type, p.frontmatter), true) AS origin_restricted,
         COALESCE(${ownerOnly}, true) AS owner_only,
         COALESCE(gbrain_access_pending_covers(p.source_id, p.slug), true) AS pending_folder,
         COALESCE(gbrain_access_state_unreadable(), true) AS access_state_unreadable,
         gbrain_access_folder_rules(p.source_id, p.slug) AS current_folder_rule_ids
       FROM pages p WHERE p.id = ${page.id}`)).rows as unknown as StatePageAccess[];
-    if (!access || access.origin_restricted || access.owner_only || access.pending_folder || access.access_state_unreadable
+    if (!access || access.privacy_private || access.origin_restricted || access.owner_only || access.pending_folder || access.access_state_unreadable
       || listState(access.current_folder_rule_ids) !== 'none') return hold('page_not_public', field);
   } catch {
     return hold('page_not_public', field);
   }
+
+  if (await folderRestricted(engine, page.source_id, page.slug)) return hold('page_not_public', field);
 
   try {
     const visible = await engine.getPage(page.slug, {
       ...readScope,
       sourceId: page.source_id,
       excludePrivate: true,
+      requireLiveSource: true,
     });
     if (!visible || visible.deleted_at != null) return hold('page_not_readable', field);
   } catch {
@@ -148,16 +168,18 @@ async function readSupersededFact(
   sourceId: string,
   entitySlug: string,
   readScope: PageReadScope,
+  writerTier: TrustTier,
   allowLinkedTo?: number,
 ): Promise<{ fact: SupersededFact; active: boolean } | SetStateFactEntryHold> {
   try {
     const factOwnerOnly = trustedSql(ownerOnlyFactSql('f', ownerOnlyForm(schemaVersionSeen(engine))));
     const [row] = (await exec.run(sqlFragment`SELECT f.id, f.source_id, f.entity_slug, f.kind, f.visibility,
-        f.expired_at, f.superseded_by, f.source_page_id, f.caused_by_event, f.valid_from,
+        f.expired_at, f.superseded_by, f.source_page_id, f.caused_by_event, f.valid_from, f.trust_tier,
         COALESCE(${factOwnerOnly}, true) AS owner_only
       FROM facts f WHERE f.id = ${id} FOR UPDATE`)).rows as unknown as SupersededFact[];
     if (!row || row.source_id !== sourceId || row.entity_slug !== entitySlug || row.kind !== 'state'
-      || row.visibility !== 'world' || row.owner_only) return hold('supersede_unavailable', 'supersedes_fact_id');
+      || row.visibility !== 'world' || row.owner_only
+      || supersessionGuarded(writerTier, row.trust_tier)) return hold('supersede_unavailable', 'supersedes_fact_id');
 
     const alreadyLinked = allowLinkedTo !== undefined && Number(row.superseded_by) === allowLinkedTo && row.expired_at != null;
     const active = row.expired_at == null && row.superseded_by == null;
@@ -188,6 +210,7 @@ export async function checkSetStateFactEntry(
   engine: BrainEngine,
   params: SetStateFactEntryParams,
   requirements: SetStateFactEntryLiveRequirements,
+  writerTier: TrustTier,
 ): Promise<SetStateFactCheck> {
   const sourceId = requirements.targetSourceId;
   if (params.source_id !== sourceId) return { hold: hold('live_requirements_invalid', 'slug') };
@@ -196,8 +219,9 @@ export async function checkSetStateFactEntry(
     if (exec.capabilities.transactionAdvisoryLocks) {
       (await exec.run(sqlFragment`SELECT pg_advisory_xact_lock(hashtextextended(${sourceId} || ':' || ${params.slug}, 0))`)).rows;
     }
-    const [source] = (await exec.run(sqlFragment`SELECT local_path FROM sources WHERE id = ${sourceId} FOR SHARE`)).rows as Array<{ local_path: string | null }>;
+    const [source] = (await exec.run(sqlFragment`SELECT local_path, archived FROM sources WHERE id = ${sourceId} FOR SHARE`)).rows as Array<{ local_path: string | null; archived: boolean | null }>;
     if (!source) return { hold: hold('page_unavailable', 'slug') };
+    if (source.archived !== false) return { hold: hold('page_unavailable', 'slug') };
     if (source.local_path !== null) return { hold: hold('checkout_backed_source', 'slug') };
 
     const target = await pageBySlug(exec, params.slug, sourceId);
@@ -209,17 +233,23 @@ export async function checkSetStateFactEntry(
 
     const sourcePage = await pageById(exec, params.source_page_id);
     if (!sourcePage || sourcePage.deleted_at != null) return { hold: hold('page_unavailable', 'source_page_id') };
-    if (sourcePage.source_id !== sourceId) return { hold: hold('cross_source_refused', 'source_page_id') };
-    if (sourcePage.type !== 'source') return { hold: hold('archive_page_invalid', 'source_page_id') };
+    if (sourcePage.source_id !== sourceId) {
+      return { hold: opaquePointerHold(hold('cross_source_refused', 'source_page_id'), 'source_page_id', requirements.remote !== false)! };
+    }
     const sourcePublic = await publicAndReadable(exec, engine, sourcePage, 'source_page_id', requirements.readScope);
-    if (sourcePublic) return { hold: sourcePublic };
+    if (sourcePublic) return { hold: opaquePointerHold(sourcePublic, 'source_page_id', requirements.remote !== false)! };
+    if (sourcePage.type !== 'source') {
+      return { hold: opaquePointerHold(hold('archive_page_invalid', 'source_page_id'), 'source_page_id', requirements.remote !== false)! };
+    }
 
     if (params.caused_by_event !== undefined) {
       const causePage = await pageById(exec, params.caused_by_event);
       if (!causePage || causePage.deleted_at != null) return { hold: hold('page_unavailable', 'caused_by_event') };
-      if (causePage.source_id !== sourceId) return { hold: hold('cross_source_refused', 'caused_by_event') };
+      if (causePage.source_id !== sourceId) {
+        return { hold: opaquePointerHold(hold('cross_source_refused', 'caused_by_event'), 'caused_by_event', requirements.remote !== false)! };
+      }
       const causePublic = await publicAndReadable(exec, engine, causePage, 'caused_by_event', requirements.readScope);
-      if (causePublic) return { hold: causePublic };
+      if (causePublic) return { hold: opaquePointerHold(causePublic, 'caused_by_event', requirements.remote !== false)! };
     }
 
     const duplicateValidFrom = params.valid_from === undefined
@@ -241,7 +271,7 @@ export async function checkSetStateFactEntry(
         return { status: 'duplicate', id: Number(duplicate.id), duplicateValidFrom: duplicate.valid_from };
       }
       const old = await readSupersededFact(exec, engine, params.supersedes_fact_id, sourceId, params.slug,
-        requirements.readScope, Number(duplicate.id));
+        requirements.readScope, writerTier, Number(duplicate.id));
       if ('code' in old) return { hold: old };
       if (!old.active && Number(old.fact.superseded_by) === Number(duplicate.id)) {
         return { status: 'duplicate', id: Number(duplicate.id), duplicateValidFrom: duplicate.valid_from };
@@ -251,7 +281,7 @@ export async function checkSetStateFactEntry(
     }
 
     if (params.supersedes_fact_id !== undefined) {
-      const old = await readSupersededFact(exec, engine, params.supersedes_fact_id, sourceId, params.slug, requirements.readScope);
+      const old = await readSupersededFact(exec, engine, params.supersedes_fact_id, sourceId, params.slug, requirements.readScope, writerTier);
       if ('code' in old) return { hold: old };
       return { status: 'write', supersedeId: old.fact.id };
     }

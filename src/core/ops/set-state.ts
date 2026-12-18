@@ -24,6 +24,7 @@ function validIsoDate(value: unknown): value is string {
 function holdRefusal(ctx: OperationContext, hold: SetStateFactEntryHold): OperationError {
   const code: SetStateRefusalCode = hold.code === 'write_tool_not_enabled' ? 'writer_unavailable'
     : hold.code === 'live_requirements_invalid' ? 'write_fence_refused'
+      : hold.code === 'write_gate_blocked' ? 'write_fence_refused'
       : hold.code;
   return setStateRefusal(hold.field, code, ctx.logger);
 }
@@ -156,6 +157,7 @@ const set_state: Operation = {
           targetSourceId,
           ...(p.expected_revision === undefined ? {} : { expectedRevision: p.expected_revision as string }),
           force: p.force === true,
+          remote: ctx.remote !== false,
           readScope,
         },
       });

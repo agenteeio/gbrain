@@ -7,6 +7,9 @@ import type { SqlExecutor } from './engine-sql/executor.ts';
 import { withWriteAttribution } from './persistence/context.ts';
 import { readManagedMode } from './persistence/managed-mode.ts';
 import type { PageReadScope } from './types.ts';
+import { derivedGateConfig, derivedGateInput } from './trust/derived-gate.ts';
+import { decideFactWrite, recordWriteGateReceipt } from './write-gate-store.ts';
+import { writeGateRejectedError, type WriteGateAssessment } from './write-gate.ts';
 
 export interface SetStateFactEntryParams {
   source_id: string;
@@ -26,6 +29,8 @@ export interface SetStateFactEntryLiveRequirements {
   targetSourceId: string;
   expectedRevision?: string;
   force?: boolean;
+  /** Omitted callers fail closed as untrusted; the operation supplies its resolved trust boundary. */
+  remote?: boolean;
   readScope: PageReadScope;
 }
 
@@ -49,7 +54,8 @@ export type SetStateFactEntryHold = {
     | 'archive_page_invalid'
     | 'checkout_backed_source'
     | 'revision_conflict'
-    | 'supersede_unavailable';
+    | 'supersede_unavailable'
+    | 'write_gate_blocked';
   field: 'engine' | 'slug' | 'source_page_id' | 'caused_by_event' | 'supersedes_fact_id' | 'expected_revision';
   reason: string;
 };
@@ -104,8 +110,37 @@ export async function setStateFactEntry(
         if (managed) throw managedModeHold;
       }
 
-      const check = await checkSetStateFactEntry(transactionSql(tx), tx, params, ctx.requirements!);
+      const check = await checkSetStateFactEntry(transactionSql(tx), tx, params, ctx.requirements!, ctx.trust.tier);
       if ('hold' in check) return check.hold;
+
+      const claimContext = [
+        params.claim_metric === undefined ? null : `claim_metric: ${params.claim_metric}`,
+        params.claim_unit === undefined ? null : `claim_unit: ${params.claim_unit}`,
+        params.claim_period === undefined ? null : `claim_period: ${params.claim_period}`,
+      ].filter((value): value is string => value !== null).join('\n') || null;
+      const gateDecision = decideFactWrite({
+        fact: params.fact,
+        context: claimContext,
+        value: params.claim_value === undefined ? null : String(params.claim_value),
+        source: 'set_state',
+      }, {
+        sourceId: params.source_id,
+        slug: params.slug,
+        payload: {
+          fact: params.fact,
+          ...(params.claim_metric === undefined ? {} : { claim_metric: params.claim_metric }),
+          ...(params.claim_value === undefined ? {} : { claim_value: params.claim_value }),
+          ...(params.claim_unit === undefined ? {} : { claim_unit: params.claim_unit }),
+          ...(params.claim_period === undefined ? {} : { claim_period: params.claim_period }),
+        },
+        input: derivedGateInput(ctx.trust),
+        cfg: await derivedGateConfig(tx),
+      });
+      if (gateDecision.action === 'reject') throw writeGateRejectedError(gateDecision.assessment);
+      if (gateDecision.action === 'hold') {
+        return { code: 'write_gate_blocked', field: 'engine', reason: 'State fact was refused by the write gate.' };
+      }
+
       if (ctx.dryRun) {
         return {
           dry_run: true,
@@ -119,14 +154,15 @@ export async function setStateFactEntry(
 
       const sourceId = ctx.requirements!.targetSourceId;
       if (check.status === 'duplicate') {
-        if (check.supersedeIdToLink !== undefined) {
-          await withWriteAttribution(tx, { ...ctx.attribution, trust: ctx.trust }, () => expireFact(
-            transactionSql(tx), check.supersedeIdToLink!, {
+        await withWriteAttribution(tx, { ...ctx.attribution, trust: ctx.trust }, async () => {
+          if (check.supersedeIdToLink !== undefined) await expireFact(
+            transactionSql(tx), check.supersedeIdToLink, {
               supersededBy: check.id,
               successorFrom: check.duplicateValidFrom instanceof Date ? check.duplicateValidFrom : new Date(check.duplicateValidFrom),
             },
-          ));
-        }
+          );
+          await recordStateGateFlag(tx, check.id, sourceId, gateDecision.assessment);
+        });
         return {
           inserted: false,
           id: check.id,
@@ -160,6 +196,7 @@ export async function setStateFactEntry(
             params.source_page_id, params.caused_by_event);
           if (!linked) throw new Error('inserted state fact was not available for provenance linking');
         }
+        await recordStateGateFlag(tx, result.id, sourceId, gateDecision.assessment);
         return result;
       });
       return {
@@ -177,6 +214,19 @@ export async function setStateFactEntry(
     }
     throw error;
   }
+}
+
+async function recordStateGateFlag(
+  tx: BrainEngine,
+  factId: number,
+  sourceId: string,
+  assessment: WriteGateAssessment,
+): Promise<void> {
+  if (assessment.verdict !== 'flag') return;
+  const receiptId = await recordWriteGateReceipt(tx, {
+    targetTable: 'facts', targetId: factId, sourceId, assessment,
+  });
+  if (receiptId === null) throw new Error('set_state flag receipt could not be persisted');
 }
 
 /** Explicit local doorway; the engine method owns the persisted mode and PGLite-only checks. */
