@@ -562,7 +562,18 @@ export async function phantomHasResidue(engine: BrainEngine, page: Page): Promis
     + (page.timeline ?? '').trim()
     + Object.keys(page.frontmatter ?? {}).filter(key => !PHANTOM_STUB_FRONTMATTER.has(key)).join(',');
   if (residue.length > 0) return true;
-  return (await engine.executeRaw('SELECT 1 FROM timeline_entries WHERE page_id=$1 LIMIT 1', [page.id])).length > 0;
+  if ((await engine.executeRaw('SELECT 1 FROM timeline_entries WHERE page_id=$1 LIMIT 1', [page.id])).length > 0) return true;
+  return (await engine.executeRaw(
+    `SELECT 1
+       FROM facts f
+       JOIN pages p ON p.id = $1 AND p.source_id = f.source_id
+      WHERE f.source = 'set_state'
+        AND f.expired_at IS NULL
+        AND f.superseded_by IS NULL
+        AND (f.entity_slug = p.slug OR f.source_page_id = p.id OR f.caused_by_event = p.id)
+      LIMIT 1`,
+    [page.id],
+  )).length > 0;
 }
 
 /**

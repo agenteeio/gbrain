@@ -928,13 +928,28 @@ export async function runExtractFacts(
   // that own legacy rows are held, so one unadoptable row no longer stops
   // the pass for the whole source. A phantom that is the provenance page of
   // an ontology observation is held too: the move would rewrite the
-  // observation's subject and expire it.
+  // observation's subject and expire it. Active set_state facts also hold
+  // their bare subject and any bare page they reference; those rows do not
+  // have a fence position for the redirect to migrate.
   let phantomResult: PhantomPassResult = emptyPhantomPassResult();
   if (opts.brainDir) {
-    const holdSlugs = new Set([...legacySlugs, ...(await engine.executeRaw<{ slug: string }>(
+    const ontologySlugs = (await engine.executeRaw<{ slug: string }>(
       `SELECT DISTINCT source_markdown_slug AS slug FROM facts
         WHERE source_id = $1 AND dimension IS NOT NULL AND expired_at IS NULL AND source_markdown_slug NOT LIKE '%/%'`,
-      [sourceId])).map(row => row.slug)]);
+      [sourceId])).map(row => row.slug);
+    const stateFactSlugs = (await engine.executeRaw<{ slug: string }>(
+      `SELECT DISTINCT p.slug
+         FROM facts f
+         JOIN pages p ON p.source_id = f.source_id
+          AND (p.slug = f.entity_slug OR p.id = f.source_page_id OR p.id = f.caused_by_event)
+        WHERE f.source_id = $1
+          AND f.source = 'set_state'
+          AND f.expired_at IS NULL
+          AND f.superseded_by IS NULL
+          AND p.deleted_at IS NULL
+          AND p.slug NOT LIKE '%/%'`,
+      [sourceId])).map(row => row.slug);
+    const holdSlugs = new Set([...legacySlugs, ...ontologySlugs, ...stateFactSlugs]);
     try {
       phantomResult = await runPhantomRedirectPass(
         engine,
