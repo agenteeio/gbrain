@@ -173,6 +173,8 @@
     "getTimelineForDate#excludePrivate": {},
     "getTimelineForDate#sourceIds+excludePrivate": {},
     "getTimelineForDate#week+sourceId": {},
+    "getTimelinePagePointer#default": {},
+    "getTimelinePagePointer#sourceIds": {},
     "getVersions#default": {},
     "getVersions#excludePrivate": {},
     "getVersions#limit": {},

@@ -20,6 +20,7 @@ import { engineKey } from '../core/engine-key.ts';
 import type { OperationError } from '../core/ops/contract.ts';
 import { invalidParam } from '../core/ops/op-fix.ts';
 import type { Action } from '../core/agent-output.ts';
+import { addEventSchemaRefusal, isAddEventPageIdParam, isValidAddEventPageId } from '../core/ops/add-event-refusal.ts';
 
 /** One validation failure: the message (never echoes the caller's value) and the param it names. */
 export interface ParamValidationFailure { message: string; param: string }
@@ -30,6 +31,10 @@ export function findInvalidParam(op: Operation, params: Record<string, unknown>)
     const fail = (message: string) => ({ message, param: key });
     if (def.required && (params[key] === undefined || params[key] === null)) {
       return fail(`Missing required parameter: ${key}`);
+    }
+    if (op.name === 'add_event' && isAddEventPageIdParam(key) && params[key] !== undefined
+      && !isValidAddEventPageId(params[key])) {
+      return fail(`Parameter "${key}" must be a positive safe integer page id within the database key range`);
     }
     if (params[key] !== undefined && params[key] !== null) {
       const val = params[key];
@@ -68,9 +73,18 @@ export function validateParams(op: Operation, params: Record<string, unknown>): 
 export function schemaInvalidParams(
   op: Operation,
   failure: ParamValidationFailure,
-  ctx: { remote?: boolean; transport?: 'stdio' | 'http' },
+  ctx: { remote?: boolean; transport?: 'stdio' | 'http'; logger?: Pick<import('../core/ops/contract.ts').Logger, 'warn'> },
   params?: Record<string, unknown>,
 ): OperationError {
+  if (op.name === 'add_event') {
+    const code = failure.param === 'source_page_id' && (params?.source_page_id === undefined || params.source_page_id === null)
+      ? 'missing_required'
+      : isAddEventPageIdParam(failure.param) ? 'invalid_page_id'
+        : failure.param === 'date' ? 'invalid_date'
+          : failure.param === 'summary' ? 'invalid_summary'
+            : 'invalid_params';
+    return addEventSchemaRefusal(failure.param, code, ctx.logger);
+  }
   const fix = params && ctx.remote !== false ? retryWithValidParam(op, failure, params) : undefined;
   return invalidParam({ remote: ctx.remote ?? true, transport: ctx.transport }, op.cliHints?.name && ctx.remote === false ? op.cliHints.name : op.name,
     failure.param, failure.message, { def: op.params[failure.param], ...(fix ? { fix } : {}) });
@@ -145,7 +159,8 @@ export function normalizeOptionalParams(op: Operation, params: Record<string, un
     delete out[key];
   };
   for (const [key, def] of Object.entries(op.params)) {
-    if (!def.required && isAbsentValue(op, def, params[key])) drop(key);
+    const strictPageId = op.name === 'add_event' && isAddEventPageIdParam(key);
+    if (!def.required && !strictPageId && isAbsentValue(op, def, params[key])) drop(key);
   }
   for (const [key, def] of Object.entries(op.params)) {
     const current = out ?? params;
@@ -234,6 +249,31 @@ export function findUnknownParams(op: Operation, params: Record<string, unknown>
     warnings.push({ code: 'unknown_param', param: key, ...(nearest ? { suggestion: nearest } : {}) });
   }
   return warnings;
+}
+
+/** Shared dispatch preflight; add_event keeps its operation-specific refusal envelope here. */
+export function validateDispatchParams(
+  op: Operation,
+  params: Record<string, unknown>,
+  ctx: {
+    remote?: boolean;
+    transport?: import('../core/ops/contract.ts').OperationContext['transport'];
+    logger?: Pick<import('../core/ops/contract.ts').Logger, 'warn'>;
+  },
+): { error: OperationError | null; unknownParamWarnings: UnknownParamWarning[] } {
+  const failure = findInvalidParam(op, params);
+  if (failure) return {
+    error: schemaInvalidParams(op, failure, {
+      ...ctx,
+      transport: ctx.transport === 'http' ? 'http' : 'stdio',
+    }, params),
+    unknownParamWarnings: [],
+  };
+  const unknownParamWarnings = findUnknownParams(op, params);
+  if (op.name === 'add_event' && unknownParamWarnings.length > 0) {
+    return { error: addEventSchemaRefusal('params', 'invalid_params', ctx.logger), unknownParamWarnings: [] };
+  }
+  return { error: null, unknownParamWarnings };
 }
 
 /** The families of parameter names that narrow a read's result: a source scope or a type, tag, entity, date, trust or visibility filter. */

@@ -141,7 +141,7 @@ export const DOMAIN_OF: Record<string, string> = {
   // tags
   'addTag': 'tags', 'removeTag': 'tags', 'getTags': 'tags',
   // timeline
-  'addTimelineEntry': 'timeline', 'addTimelineEntriesBatch': 'timeline', 'getTimeline': 'timeline',
+  'getTimelinePagePointer': 'timeline', 'addTimelineEntry': 'timeline', 'addTimelineEntriesBatch': 'timeline', 'getTimeline': 'timeline',
   'getTimelineForDate': 'timeline', 'getSince': 'timeline', 'getOnThisDay': 'timeline', 'getLastSeen': 'timeline',
   'upsertEventProjection': 'timeline',
   // cycle locks (retry/direct-pool transport differs per method; the lease statements are pinned by the parity cases)
@@ -539,6 +539,10 @@ export const SQL_CASES: SqlCase[] = [
   ]),
 
   // ── timeline ──
+  ...variants('getTimelinePagePointer', [
+    ['default', (e) => e.getTimelinePagePointer(1)],
+    ['sourceIds', (e) => e.getTimelinePagePointer(1, { sourceIds: SRCS })],
+  ]),
   ...variants('addTimelineEntry', [
     ['default', (e) => e.addTimelineEntry(SLUG, { date: '2026-01-02', summary: 'Met Acme Example' }), [[/WITH page_state/, [{ page_exists: true, inserted: true }]]]],
   ]),

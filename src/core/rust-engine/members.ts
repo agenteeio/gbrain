@@ -182,6 +182,8 @@ export const RUST_ENGINE_MEMBERS = {
   // timeline
   addTimelineEntry: 'timeline',
   addTimelineEntriesBatch: 'timeline',
+  // The Rust store has no typed lookup by page id yet.
+  getTimelinePagePointer: 'timeline',
   getTimeline: 'timeline',
   getTimelineForDate: 'timeline',
   getSince: 'timeline',

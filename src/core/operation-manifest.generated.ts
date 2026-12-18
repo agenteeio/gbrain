@@ -2577,6 +2577,64 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
     "area": "timeline"
   },
   {
+    "name": "add_event",
+    "idempotent": true,
+    "mutating": true,
+    "scope": "write",
+    "localOnly": true,
+    "outputRedaction": "retrieval",
+    "description": "Add a dated event with a required archive source-page reason link and an optional decision or incident cause page. Replays return the original row and receipt without replacing its detail.",
+    "params": {
+      "expected_revision": {
+        "type": "string",
+        "description": "Revision read; omit to merge onto the current page.",
+        "fullSurfaceOnly": true
+      },
+      "force": {
+        "type": "boolean",
+        "description": "Ignore the revision.",
+        "fullSurfaceOnly": true
+      },
+      "slug": {
+        "type": "string",
+        "required": true,
+        "description": "Target page slug."
+      },
+      "date": {
+        "type": "string",
+        "required": true,
+        "description": "A real YYYY-MM-DD date, year 1900-2199."
+      },
+      "summary": {
+        "type": "string",
+        "required": true,
+        "description": "Nonblank event statement."
+      },
+      "source_page_id": {
+        "type": "integer",
+        "required": true,
+        "description": "Positive database page id from 1 through 2,147,483,647 for the readable archive source reason."
+      },
+      "event_page_id": {
+        "type": "integer",
+        "description": "Optional positive database page id from 1 through 2,147,483,647 for a readable decision or incident cause."
+      },
+      "detail": {
+        "type": "string",
+        "description": "Optional supporting detail."
+      }
+    },
+    "cliHints": {
+      "name": "add-event",
+      "positional": [
+        "slug",
+        "date",
+        "summary"
+      ]
+    },
+    "area": "timeline"
+  },
+  {
     "name": "get_stats",
     "mutating": false,
     "idempotent": true,

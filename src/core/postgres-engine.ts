@@ -41,7 +41,7 @@ import type {
   TakesScorecard, TakesScorecardOpts, CalibrationBucket, CalibrationCurveOpts,
   FactRow, FactInsertStatus,
   NewFact, FactListOpts, RecallFactReadOpts, FactsHealth,
-  SourceRow,
+  SourceRow, TimelinePagePointer,
 } from './engine.ts';
 // Engine-path imports stay static unless a call site carries an explicit
 // engine-dynamic-import-ok justification. The gateway is the only current
@@ -2034,6 +2034,10 @@ export class PostgresEngine implements BrainEngine {
 
   // Timeline
   async addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult> { return runAddEventEntry(this, tx => (tx as PostgresEngine).engineSql, params, ctx, false); }
+
+  async getTimelinePagePointer(pageId: number, opts?: { sourceIds?: string[] }): Promise<TimelinePagePointer | null> {
+    return timelineImpl.getTimelinePagePointer(unscopedExecutor(this.engineSql, 'timeline: unscoped on master (EO4 inventory)'), pageId, opts);
+  }
 
   async addTimelineEntry(
     slug: string,
