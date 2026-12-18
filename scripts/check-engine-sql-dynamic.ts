@@ -63,6 +63,7 @@ const VETTED_BUILDERS: Record<string, string> = {
   privateTimelineEventFilterForCaller: 'src/core/search/private-visibility.ts: constant timeline-event predicate ORed with isValidSourceId-checked private-readable source ids',
   ownerOnlyTakeAllowedSql: 'src/core/search/private-visibility.ts: empty for the owner, else NOT the owner-only lineage test (access/owner-only.ts) on a code-provided take alias: constant function names and table literal, no values',
   ownerOnlyPageSql: 'src/core/access/owner-only.ts: owner-only lineage predicate for the fixture-only addEventEntry input-page guard; receives a fixed alias and schema-selected form',
+  ownerOnlyFactSql: 'src/core/access/owner-only.ts: owner-only lineage predicate for state-fact reads; caller uses the fixed facts alias and schema-selected form, and the builder delegates to ownerOnlyRowSql with the fixed facts table and splices no caller values',
   orPrivateReadableSource: 'src/core/search/private-visibility.ts: wraps a caller predicate with isValidSourceId-checked private-readable source ids quoted as literals',
   replacedBecauseSql: 'src/core/engine-sql/pages.ts: constant GBRA-217 reason projection over a caller alias, with callerReadersAllowedSql on the successor (identities checked by validIdentity before they are quoted in); the boolean picks one of two constant texts',
   validDateSql: 'src/core/valid-time.ts: constant GBRA-217 date normaliser over a caller column expression; engine-sql passes only constant pv.frontmatter keys',
