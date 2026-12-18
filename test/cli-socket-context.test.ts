@@ -73,6 +73,18 @@ describe('cliRequestContext mirrors makeContext', () => {
     expect(warm).toEqual(cold);
   });
 
+  test('explicit source selection retains a separate local timeline pointer grant', async () => {
+    await engine.executeRaw(`INSERT INTO sources (id, name, config) VALUES
+      ('default', 'default', '{"federated":true}'::jsonb)
+      ON CONFLICT (id) DO UPDATE SET config = EXCLUDED.config`);
+    await engine.executeRaw(`UPDATE sources SET config = '{"federated":true}'::jsonb WHERE id IN ('source-a', 'source-b')`);
+    const { cold, warm } = await both(undefined, { source: 'default' });
+    expect(cold.sourceId).toBe('default');
+    expect(cold.localFederatedSourceIds).toBeUndefined();
+    expect(cold.localTimelineProvenanceSourceIds).toEqual(['default', 'source-a', 'source-b']);
+    expect(warm).toEqual(cold);
+  });
+
   test('a serve-side timeout answers a retryable timeout error (no cold rerun) while the work keeps the request active until it settles', async () => {
     // Config reads and SQL wait on a gate, so the request is still working when its deadline passes. A bare short
     // deadline is not enough: PGLite can finish the whole search before the timer gets a turn (stress gate, seed

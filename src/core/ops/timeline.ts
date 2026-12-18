@@ -10,7 +10,7 @@ import { MERGE_PRECONDITION_PARAMS, WRITE_REQUEST_PARAM } from '../persistence/p
 
 import { opError, type Operation, type OperationContext } from './contract.ts';
 import { opTransport } from './op-fix.ts';
-import { parseSourceIdParam, readPolicyOpts } from './context.ts';
+import { parseSourceIdParam, readPolicyOpts, timelineProvenanceScopeOpts } from './context.ts';
 import { parseSourceIdsParam, requestSourceScope, SOURCE_IDS_PARAM } from './search-source-scope.ts';
 import { MIN_TRUST_PARAM, resolveReadEligibility } from '../eligibility/policy.ts';
 import { stampRowTrust } from '../eligibility/stamp.ts';
@@ -108,6 +108,7 @@ const get_timeline: Operation = {
     const eligibility = await resolveReadEligibility(ctx, { minTrust: p.min_trust });
     const entries = await ctx.engine.getTimeline(p.slug as string, {
       ...scope,
+      ...timelineProvenanceScopeOpts(ctx, named ?? scope),
       ...(after ? { after } : {}),
       ...(before ? { before } : {}),
       ...(limit !== undefined ? { limit } : {}),

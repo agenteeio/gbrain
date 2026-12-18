@@ -16,7 +16,7 @@ import type { BrainEngine } from '../engine.ts';
 import { operationsByName } from '../operations.ts';
 import { OperationError, opOwnsSource, type Operation, type OperationContext } from '../ops/contract.ts';
 import { currentCliWriteWait } from '../persistence/write-wait.ts';
-import { localFederatedSourceIds, resolveSourceWithTier, SourceTargetError } from '../source-resolver.ts';
+import { localFederatedSourceIds, localTimelineProvenanceSourceIds, resolveSourceWithTier, SourceTargetError } from '../source-resolver.ts';
 import { OperationTimeoutError, withTimeout } from '../timeout.ts';
 import { bigintToStringReplacer } from '../utils.ts';
 import { OutputCapture, withOutputCapture } from './output-capture.ts';
@@ -47,15 +47,29 @@ export async function cliRequestContext(engine: BrainEngine, params: Record<stri
   merged.catch(() => {});
   let sourceId: string | undefined;
   let localFederated: string[] | undefined;
+  let localTimelineProvenance: string[] | undefined;
   let sourceImplicit = true;
   const explicit = opOwnsSource(op) ? null : (params.source as string | undefined) ?? null;
   const env = request.routing.source_env ?? undefined;
+  let sourceResolved = false;
   try {
     const resolved = await resolveSourceWithTier(engine, explicit, request.routing.cwd, { env });
+    sourceResolved = true;
     sourceId = resolved.source_id;
     sourceImplicit = resolved.tier !== 'flag' && resolved.tier !== 'env' && resolved.tier !== 'dotfile';
-    localFederated = await localFederatedSourceIds(engine, resolved.source_id, resolved.tier);
+    try {
+      localFederated = await localFederatedSourceIds(engine, resolved.source_id, resolved.tier);
+      if (resolved.source_id !== '__all__') {
+        localTimelineProvenance = localFederated ?? await localTimelineProvenanceSourceIds(engine, resolved.source_id);
+      }
+    } catch {
+      // Federation/timeline sets only expand the resolved scalar source. A
+      // role that cannot read sources.config stays scoped to that source.
+      localFederated = undefined;
+      localTimelineProvenance = undefined;
+    }
   } catch (err) {
+    if (sourceResolved) throw err;
     if (explicit || err instanceof SourceTargetError) throw err;
     sourceId = undefined;
   }
@@ -70,6 +84,7 @@ export async function cliRequestContext(engine: BrainEngine, params: Record<stri
     sourceId: sourceId ?? 'default',
     brainId: 'host',
     ...(localFederated ? { localFederatedSourceIds: localFederated } : {}),
+    ...(localTimelineProvenance ? { localTimelineProvenanceSourceIds: localTimelineProvenance } : {}),
     ...(sourceImplicit ? { localSourceImplicit: true } : {}),
     emitResponseMeta: sinks.emitResponseMeta,
     emitNotice: sinks.emitNotice,

@@ -5713,7 +5713,7 @@
       "getLastSeen": {
         "asof+sourceId": [
           {
-            "paramCount": 7,
+            "paramCount": 11,
             "unsafeOptions": {
               "cancelFence": false,
               "prepare": true,
@@ -5737,7 +5737,7 @@
       "getOnThisDay": {
         "date+sourceIds": [
           {
-            "paramCount": 6,
+            "paramCount": 10,
             "unsafeOptions": {
               "cancelFence": false,
               "prepare": true,
@@ -5772,7 +5772,7 @@
         ],
         "kind+sourceId": [
           {
-            "paramCount": 5,
+            "paramCount": 9,
             "unsafeOptions": {
               "cancelFence": false,
               "prepare": true,
@@ -5807,7 +5807,7 @@
         ],
         "sourceId": [
           {
-            "paramCount": 3,
+            "paramCount": 7,
             "unsafeOptions": {
               "cancelFence": false,
               "prepare": true,
@@ -5818,7 +5818,7 @@
         ],
         "sourceIds+after+before": [
           {
-            "paramCount": 5,
+            "paramCount": 9,
             "unsafeOptions": {
               "cancelFence": false,
               "prepare": true,
@@ -5853,7 +5853,7 @@
         ],
         "sourceIds+excludePrivate": [
           {
-            "paramCount": 5,
+            "paramCount": 9,
             "unsafeOptions": {
               "cancelFence": false,
               "prepare": true,
@@ -5864,7 +5864,7 @@
         ],
         "week+sourceId": [
           {
-            "paramCount": 5,
+            "paramCount": 9,
             "unsafeOptions": {
               "cancelFence": false,
               "prepare": true,

@@ -9,9 +9,9 @@ import type { LegacyUnscopedRead } from '../../src/core/engine-sql/brands.ts';
 import { renderFragment, type SqlFragment } from '../../src/core/engine-sql/fragment.ts';
 import { getTimeline } from '../../src/core/engine-sql/timeline.ts';
 
-export interface PlanScan { node: string; index?: string; cond?: string }
+export interface PlanScan { alias?: string; node: string; index?: string; cond?: string }
 
-/** Every plan node that reads `pages`, with its index and index condition. */
+/** Every plan node that reads `pages`, including the SQL alias for the read. */
 export async function timelinePageScans(engine: BrainEngine, slug: string, opts?: TimelineOpts): Promise<PlanScan[]> {
   let statement: SqlFragment | undefined;
   const recorder = { dialect: engine.kind, run: async (f: SqlFragment) => { statement = f; return { rows: [], affectedRows: 0 }; } };
@@ -22,10 +22,15 @@ export async function timelinePageScans(engine: BrainEngine, slug: string, opts?
   const scans: PlanScan[] = [];
   const walk = (node: Record<string, unknown>) => {
     if (node['Relation Name'] === 'pages') {
-      scans.push({ node: String(node['Node Type']), index: node['Index Name'] as string | undefined, cond: (node['Index Cond'] ?? node['Recheck Cond']) as string | undefined });
+      scans.push({ alias: node.Alias as string | undefined, node: String(node['Node Type']), index: node['Index Name'] as string | undefined, cond: (node['Index Cond'] ?? node['Recheck Cond']) as string | undefined });
     }
     for (const child of (node.Plans as Record<string, unknown>[] | undefined) ?? []) walk(child);
   };
   walk(((typeof raw === 'string' ? JSON.parse(raw) : raw) as { Plan: Record<string, unknown> }[])[0].Plan);
   return scans;
+}
+
+/** PostgreSQL may suffix repeated physical aliases while expanding the three pointer subqueries. */
+export function isTimelinePointerScan(scan: PlanScan): boolean {
+  return /^provenance_(?:source|event)(?:_\d+)?$/.test(scan.alias ?? '');
 }

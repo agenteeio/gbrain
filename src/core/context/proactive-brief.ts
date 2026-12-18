@@ -490,14 +490,31 @@ async function editItem(engine: BrainEngine, cp: BriefCounterparty, clock: Brief
   );
   if (!pg || !live(clock)) return null;
   const since = new Date(clock.now - BRIEF_EDIT_MAX_AGE_MS).toISOString();
+  const pageRead = (alias: string) => opts.includePrivate ? 'TRUE'
+    : opts.forCaller ? privatePagesFilterForCaller(alias) : remoteReadFloorSql(alias);
+  const pageEligible = (alias: string) => pageEligibleSql(alias, opts.eligibility);
+  const pointerPage = (column: 'source_page_id' | 'caused_by_event' | 'event_page_id', alias: string) => `
+        AND (te.${column} IS NULL OR EXISTS (
+          SELECT 1 FROM pages ${alias}
+          JOIN sources ${alias}_source ON ${alias}_source.id = ${alias}.source_id AND ${alias}_source.archived IS NOT TRUE
+          WHERE ${alias}.id = te.${column} AND ${alias}.source_id = $3 AND ${alias}.deleted_at IS NULL
+            AND ${pageRead(alias)} AND ${pageEligible(alias)}
+        ))`;
   const [entries, versions] = await Promise.all([
     engine.executeRaw<{ id: number; date: string; summary: string; detail: string; created_at: string | Date }>(
       `SELECT te.id, te.date::text AS date, te.summary, te.detail, te.created_at FROM timeline_entries te
-        WHERE te.page_id = $1 AND te.created_at >= $2::timestamptz AND te.date >= $2::timestamptz::date
+        JOIN pages owner ON owner.id = te.page_id
+        JOIN sources owner_source ON owner_source.id = owner.source_id AND owner_source.archived IS NOT TRUE
+        WHERE te.page_id = $1 AND owner.source_id = $3 AND owner.deleted_at IS NULL
+          AND ${pageRead('owner')} AND ${pageEligible('owner')}
+          AND te.created_at >= $2::timestamptz AND te.date >= $2::timestamptz::date
           AND ${opts.includePrivate ? 'TRUE' : opts.forCaller ? privateTimelineEventFilterForCaller('te') : privateTimelineEventFilterFragment('te')}
           AND ${projectionEligibleSql('timeline_entries', 'te', opts.eligibility)}
+          ${pointerPage('source_page_id', 'source_pointer')}
+          ${pointerPage('caused_by_event', 'cause_pointer')}
+          ${pointerPage('event_page_id', 'event_pointer')}
         ORDER BY te.created_at DESC, te.date DESC, te.id DESC LIMIT 1`,
-      [pg.id, since],
+      [pg.id, since, cp.source_id],
     ),
     pg.compiled_truth === null ? Promise.resolve([]) : engine.executeRaw<{ id: number; compiled_truth: string | null; timeline: string | null; snapshot_at: string | Date; is_deleted: boolean }>(
       `SELECT v.id, CASE WHEN octet_length(v.compiled_truth) + octet_length(COALESCE(v.timeline, '')) <= $3 THEN v.compiled_truth END AS compiled_truth,

@@ -7,6 +7,8 @@
 import { MAX_SEARCH_LIMIT } from '../../src/core/engine.ts';
 import { renderFragment, type SqlFragment } from '../../src/core/engine-sql/fragment.ts';
 import type { ExecResult, QueryOpts, Row, SqlExecutor } from '../../src/core/engine-sql/executor.ts';
+import { ACTIVATION_REASON_FAMILIES, ACTIVATION_TIER_CEILING } from '../../src/core/eligibility/sql.ts';
+import { TRUST_TIER_RANK } from '../../src/core/trust/tier.ts';
 import { parseFrontmatter } from './preview-summary-reader.ts';
 
 export type PreviewFixtureRow = Record<string, unknown>;
@@ -18,6 +20,9 @@ export interface SummaryPreviewFixture {
   facts: PreviewFixtureRow[];
   events: PreviewFixtureRow[];
   model_outputs: Record<string, unknown>;
+  config?: Record<string, string>;
+  write_gate_receipts?: Array<{ target_table: string; target_id: string; verdict: string; reason_families: string[] }>;
+  archived_sources?: string[];
   missing_columns?: string[];
 }
 
@@ -44,6 +49,45 @@ function isPageVisible(row: PreviewFixtureRow): boolean {
   return (frontmatter(row).visibility ?? row.visibility) !== 'private';
 }
 
+function isPageLive(fixture: SummaryPreviewFixture, row: PreviewFixtureRow | undefined): row is PreviewFixtureRow {
+  return !!row && row.deleted_at == null && !fixture.archived_sources?.includes(String(row.source_id));
+}
+
+function hasActivationFlag(fixture: SummaryPreviewFixture, table: string, row: PreviewFixtureRow): boolean {
+  const tier = String(row.trust_tier ?? 'unknown');
+  const ceiling = TRUST_TIER_RANK[ACTIVATION_TIER_CEILING];
+  return TRUST_TIER_RANK[tier as keyof typeof TRUST_TIER_RANK] <= ceiling
+    && (fixture.write_gate_receipts ?? []).some(receipt => receipt.target_table === table
+      && receipt.target_id === String(row.id) && receipt.verdict === 'flag'
+      && receipt.reason_families.some(reason => (ACTIVATION_REASON_FAMILIES as readonly string[]).includes(reason)));
+}
+
+function isEligible(fixture: SummaryPreviewFixture, table: string, row: PreviewFixtureRow): boolean {
+  const config = fixture.config ?? {};
+  const floor = config['trust.read_policy'] === 'filter' ? TRUST_TIER_RANK.unknown : undefined;
+  const rowTier = TRUST_TIER_RANK[String(row.trust_tier ?? 'unknown') as keyof typeof TRUST_TIER_RANK];
+  if (floor !== undefined && (rowTier === undefined || rowTier < floor)) return false;
+  if (config['trust.agent_activation'] === 'suppress' && hasActivationFlag(fixture, table, row)) return false;
+  return true;
+}
+
+function visiblePage(fixture: SummaryPreviewFixture, row: PreviewFixtureRow | undefined): row is PreviewFixtureRow {
+  return isPageLive(fixture, row) && isPageVisible(row) && isEligible(fixture, 'pages', row);
+}
+
+function timelineReadable(fixture: SummaryPreviewFixture, row: PreviewFixtureRow, ownerId: unknown, sourceId: unknown, slug?: unknown): boolean {
+  const owner = fixture.pages.find(page => page.id === ownerId);
+  if (!visiblePage(fixture, owner) || owner.source_id !== sourceId || owner.id !== row.page_id
+    || (slug !== undefined && owner.slug !== slug) || !isEligible(fixture, 'timeline_entries', row)) return false;
+  for (const column of ['source_page_id', 'caused_by_event', 'event_page_id'] as const) {
+    const pointer = row[column];
+    if (pointer == null) continue;
+    const page = fixture.pages.find(candidate => candidate.id === pointer);
+    if (!visiblePage(fixture, page) || page.source_id !== sourceId) return false;
+  }
+  return true;
+}
+
 class PreviewFixtureSqlExecutor implements SqlExecutor {
   readonly dialect = 'pglite' as const;
   readonly capabilities = {
@@ -66,8 +110,12 @@ class PreviewFixtureSqlExecutor implements SqlExecutor {
         ...['id', 'source_id', 'entity_slug', 'fact', 'kind', 'source', 'visibility', 'valid_from', 'valid_until', 'expired_at',
           'source_markdown_slug', 'superseded_by', 'source_page_id', 'caused_by_event', 'attributed_to', 'claim_metric', 'claim_value', 'claim_unit', 'claim_period']
           .map(column => `facts.${column}`),
-        ...['id', 'page_id', 'date', 'source', 'summary', 'detail', 'event_page_id', 'source_page_id']
+        ...['id', 'page_id', 'date', 'source', 'summary', 'detail', 'event_page_id', 'source_page_id', 'caused_by_event']
           .map(column => `timeline_entries.${column}`),
+        ...['id', 'archived'].map(column => `sources.${column}`),
+        ...['derived_table', 'derived_id'].map(column => `needs_rederive.${column}`),
+        ...['target_table', 'target_id', 'verdict', 'reason_families'].map(column => `write_gate_receipts.${column}`),
+        'pages.trust_tier', 'facts.trust_tier', 'timeline_entries.trust_tier',
       ].filter(column => !this.fixture.missing_columns?.includes(column));
       return result<T>(columns.map(column => {
         const [table_name, column_name] = column.split('.');
@@ -75,16 +123,32 @@ class PreviewFixtureSqlExecutor implements SqlExecutor {
       }));
     }
 
+    if (tag === 'config') {
+      const [key] = params;
+      const value = typeof key === 'string' ? this.fixture.config?.[key] : undefined;
+      return result<T>(value === undefined ? [] : [{ value }]);
+    }
+
     if (tag === 'page') {
       const [slug, sourceId] = params;
       return result<T>(this.fixture.pages.filter(row => row.slug === slug && row.source_id === sourceId
-        && row.deleted_at == null && row.body_storage !== 'segmented'));
+        && isPageLive(this.fixture, row) && row.body_storage !== 'segmented'));
     }
 
     if (tag === 'page-body') {
       const [pageId, sourceId, asOf] = params;
       return result<T>(this.fixture.pages.filter(row => row.id === pageId && row.source_id === sourceId
-        && row.deleted_at == null && isPageVisible(row) && epoch(row.created_at) <= epoch(asOf) && epoch(row.updated_at) <= epoch(asOf))
+        && isPageLive(this.fixture, row) && isPageVisible(row) && row.body_storage !== 'segmented'
+        && isEligible(this.fixture, 'pages', row)
+        && epoch(row.created_at) <= epoch(asOf) && epoch(row.updated_at) <= epoch(asOf))
+        .map(row => ({ id: row.id })));
+    }
+
+    if (tag === 'page-body-policy') {
+      const [pageId, sourceId] = params;
+      return result<T>(this.fixture.pages.filter(row => row.id === pageId && row.source_id === sourceId
+        && isPageLive(this.fixture, row) && isPageVisible(row) && row.body_storage !== 'segmented'
+        && isEligible(this.fixture, 'pages', row))
         .map(row => ({ id: row.id })));
     }
 
@@ -92,6 +156,7 @@ class PreviewFixtureSqlExecutor implements SqlExecutor {
       const [sourceId, slug, kinds, asOf, requestedLimit, offset] = params;
       const eligible = this.fixture.facts.filter(row => row.source_id === sourceId && row.entity_slug === slug
         && Array.isArray(kinds) && kinds.includes(row.kind) && row.visibility === 'world'
+        && isEligible(this.fixture, 'facts', row)
         && epoch(row.valid_from) <= epoch(asOf)
         && (row.valid_until == null || epoch(row.valid_until) > epoch(asOf))
         && (row.expired_at == null || epoch(row.expired_at) > epoch(asOf))
@@ -106,6 +171,7 @@ class PreviewFixtureSqlExecutor implements SqlExecutor {
       const [sourceId, slug, kinds, asOf, offset] = params;
       const eligible = this.fixture.facts.filter(row => row.source_id === sourceId && row.entity_slug === slug
         && Array.isArray(kinds) && kinds.includes(row.kind) && row.visibility === 'world'
+        && isEligible(this.fixture, 'facts', row)
         && epoch(row.valid_from) <= epoch(asOf)
         && (row.valid_until == null || epoch(row.valid_until) > epoch(asOf))
         && (row.expired_at == null || epoch(row.expired_at) > epoch(asOf))
@@ -116,20 +182,19 @@ class PreviewFixtureSqlExecutor implements SqlExecutor {
     if (tag === 'causes') {
       const [ids, ownerId, sourceId, slug, cutoff] = params;
       const wanted = new Set(Array.isArray(ids) ? ids : []);
-      const owner = this.fixture.pages.find(row => row.id === ownerId && row.source_id === sourceId && row.slug === slug
-        && row.deleted_at == null && isPageVisible(row));
+      const owner = this.fixture.pages.find(row => row.id === ownerId && row.source_id === sourceId && row.slug === slug);
       if (!owner) return result<T>([]);
-      const rows = this.fixture.events.filter(row => wanted.has(row.id) && row.page_id === ownerId
+      const rows = this.fixture.events.filter(row => wanted.has(row.id) && timelineReadable(this.fixture, row, ownerId, sourceId, slug)
         && String(row.date).slice(0, 10) <= String(cutoff)).sort((a, b) => Number(a.id) - Number(b.id));
       return result<T>(rows);
     }
 
     if (tag === 'events') {
       const [slug, sourceId, ownerId, cutoff, limit] = params;
-      const owner = this.fixture.pages.find(row => row.id === ownerId && row.source_id === sourceId && row.slug === slug
-        && row.deleted_at == null && isPageVisible(row));
+      const owner = this.fixture.pages.find(row => row.id === ownerId && row.source_id === sourceId && row.slug === slug);
       if (!owner) return result<T>([]);
-      const rows = this.fixture.events.filter(row => row.page_id === ownerId && String(row.date).slice(0, 10) <= String(cutoff))
+      const rows = this.fixture.events.filter(row => timelineReadable(this.fixture, row, ownerId, sourceId, slug)
+        && String(row.date).slice(0, 10) <= String(cutoff))
         .sort((a, b) => String(b.date).localeCompare(String(a.date)) || Number(b.id) - Number(a.id))
         .slice(0, Number(limit));
       return result<T>(rows);
@@ -141,7 +206,7 @@ class PreviewFixtureSqlExecutor implements SqlExecutor {
       const sourceWanted = new Set(Array.isArray(sourceIds) ? sourceIds : []);
       const rows = this.fixture.pages.filter(row => ((eventWanted.has(row.id) && row.type === type) || sourceWanted.has(row.id))
         // Let the reader validate linked-page frontmatter and return its typed hold.
-        && row.source_id === sourceId && row.deleted_at == null && row.body_storage !== 'segmented'
+        && row.source_id === sourceId && visiblePage(this.fixture, row) && row.body_storage !== 'segmented'
         && epoch(row.created_at) <= epoch(asOf) && epoch(row.updated_at) <= epoch(asOf))
         .sort((a, b) => Number(a.id) - Number(b.id))
         .map(row => ({ ...row, linked_kind: eventWanted.has(row.id) && row.type === type ? 'event_page' : 'source_page' }));

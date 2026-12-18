@@ -6,12 +6,9 @@
  *     chronicle_last_seen / volunteer_chronicle under a remote scalar 'srcalpha'
  *     ctx AND a federated ['srcalpha'] grant never surface srcbeta identity.
  *     Anti-vacuity: a trusted local control sees the beta marker first.
- *  2. Far-endpoint (#2200 class): a timeline row's event_page_id can point at an
- *     out-of-scope source's page (crafted via executeRaw). The event-derived
- *     fields from the `ep` LEFT JOIN (event_slug / effective_date / kind, and
- *     last_seen's who-arm + last_event_slug) must NOT carry beta identity for a
- *     scoped caller — the ep join is scoped like getLinks' origin join, so
- *     out-of-scope event fields null out while the alpha row itself survives.
+ *  2. Far-endpoint: a timeline row's event_page_id can point at an
+ *     out-of-scope source's page (crafted via executeRaw). The whole row is
+ *     withheld from a scoped caller, while the brain-wide local control keeps it.
  *  3. Diary redaction (fail-closed, mirrors ontology_get's mechanism): rows
  *     whose depth page or event page lives under life/diary/ (or whose source
  *     references it) are redacted for `remote: true` AND remote UNDEFINED (the
@@ -23,6 +20,7 @@ import { PGLiteEngine } from '../src/core/pglite-engine.ts';
 import { resetPgliteState } from './helpers/reset-pglite.ts';
 import { operations, type OperationContext } from '../src/core/operations.ts';
 import { fenceTranscriptText } from '../src/core/search/transcript-quote.ts';
+import { withCallerAccess } from '../src/core/search/private-visibility.ts';
 
 let engine: PGLiteEngine;
 
@@ -31,6 +29,7 @@ const chronicle_on_this_day = operations.find(o => o.name === 'chronicle_on_this
 const chronicle_since = operations.find(o => o.name === 'chronicle_since')!;
 const chronicle_last_seen = operations.find(o => o.name === 'chronicle_last_seen')!;
 const volunteer_chronicle = operations.find(o => o.name === 'volunteer_chronicle')!;
+const get_timeline = operations.find(o => o.name === 'get_timeline')!;
 
 function ctxOf(overrides: Partial<OperationContext> = {}): OperationContext {
   return {
@@ -274,6 +273,56 @@ describe('chronicle ops: srcalpha scope never surfaces srcbeta identity', () => 
       expect(`${label}:${leakToken(res)}`).toBe(`${label}:null`);
     }
   });
+
+  test('volunteer_chronicle applies proactive suppression while explicit Chronicle reads retain flagged rows', async () => {
+    const owner = await engine.executeRaw<{ id: number }>(
+      `SELECT id FROM pages WHERE source_id = 'srcalpha' AND slug = 'meetings/alpha-sync'`);
+    const inserted = await engine.executeRaw<{ id: number }>(`INSERT INTO timeline_entries
+      (page_id, date, source, summary, detail, trust_tier)
+      VALUES ($1, $2::date, 'fixture', 'FLAGGED_PROACTIVE_CHRONICLE_SENTINEL', '', 'agent_written') RETURNING id`,
+    [owner[0]!.id, ANCHOR]);
+    const flaggedId = inserted[0]!.id;
+    await engine.executeRaw(`INSERT INTO write_gate_receipts
+      (target_table, target_id, source_id, content_hash, tier, detector_version, verdict, reason_families)
+      VALUES ('timeline_entries', $1::text, 'srcalpha', 'chronicle-flag-hash', 'agent_written', 2, 'flag', ARRAY['standing_instruction']::text[])`, [flaggedId]);
+    await engine.setConfig('trust.agent_activation', 'suppress');
+
+    const proactive = await volunteer_chronicle.handler(remoteScalar(), VOL_ARGS);
+    expect(JSON.stringify(proactive)).toContain('alpha sync event');
+    expect(JSON.stringify(proactive)).not.toContain('FLAGGED_PROACTIVE_CHRONICLE_SENTINEL');
+    const explicit = await chronicle_day.handler(remoteScalar(), { date: ANCHOR });
+    expect(JSON.stringify(explicit)).toContain('FLAGGED_PROACTIVE_CHRONICLE_SENTINEL');
+  });
+
+  test('local orientation rechecks current readers while explicit owner timeline inspection remains available', async () => {
+    const pointerId = await insertPage({
+      slug: 'notes/orientation-reader-pointer', type: 'note', sourceId: 'srcalpha',
+      frontmatter: '{"readable_by":["alice-example"]}',
+    });
+    await engine.executeRaw(`UPDATE pages SET page_readers = ARRAY['member:alice-example']::text[] WHERE id = $1`, [pointerId]);
+    const [owner] = await engine.executeRaw<{ id: number }>(
+      `SELECT id FROM pages WHERE source_id = 'srcalpha' AND slug = 'meetings/alpha-sync'`);
+    await engine.executeRaw(`INSERT INTO timeline_entries
+      (page_id, date, source, summary, detail, source_page_id)
+      VALUES ($1, $2::date, 'fixture', 'CONTROL_MARKER', '', NULL),
+        ($1, $2::date, 'fixture', 'ACCESS_CHANGE_ALLOWED_MARKER', '', $3)`, [owner!.id, ANCHOR, pointerId]);
+
+    const alice = { identity: ['member:alice-example'], hidePrivate: true, restricted: true, applyRemoteReadPolicy: true };
+    const before = await withCallerAccess(alice, () => volunteer_chronicle.handler(localAlpha(), VOL_ARGS));
+    expect(JSON.stringify(before)).toContain('CONTROL_MARKER');
+    expect(JSON.stringify(before)).toContain('ACCESS_CHANGE_ALLOWED_MARKER');
+
+    await engine.executeRaw(`UPDATE pages
+      SET frontmatter = jsonb_set(frontmatter, '{readable_by}', '["bob-example"]'::jsonb),
+          page_readers = ARRAY['member:bob-example']::text[]
+      WHERE id = $1`, [pointerId]);
+    const after = await withCallerAccess(alice, () => volunteer_chronicle.handler(localAlpha(), VOL_ARGS));
+    expect(JSON.stringify(after)).toContain('CONTROL_MARKER');
+    expect(JSON.stringify(after)).not.toContain('ACCESS_CHANGE_ALLOWED_MARKER');
+
+    const ownerInspection = await get_timeline.handler(localAlpha(), { slug: 'meetings/alpha-sync' });
+    expect(JSON.stringify(ownerInspection)).toContain('ACCESS_CHANGE_ALLOWED_MARKER');
+  });
 });
 
 // ─── 2. Far-endpoint (#2200 class) ─────────────────────────────────────────
@@ -286,15 +335,10 @@ describe('far-endpoint: alpha row whose event_page_id points at a beta page', ()
     expect(rows[0].kind).toBe('betakind');
   });
 
-  test('scoped callers keep the alpha row but its ep-derived fields null out', async () => {
+  test('scoped callers withhold the row while the local control retains its fields', async () => {
     for (const [label, mk] of [['scalar', remoteScalar], ['federated', remoteFederated]] as const) {
       const rows = await chronicle_day.handler(mk(), { date: CROSS_DATE }) as any[];
-      expect(`${label}:${rows.length}`).toBe(`${label}:1`);
-      expect(rows[0].summary).toBe(fenceTranscriptText('alpha cross row summary', 'meetings/alpha-sync')); // alpha's own data survives, quoted (#8377)
-      expect(rows[0].page_slug).toBe('meetings/alpha-sync');
-      expect(`${label}:${rows[0].event_slug}`).toBe(`${label}:null`);
-      expect(`${label}:${rows[0].effective_date}`).toBe(`${label}:null`);
-      expect(`${label}:${rows[0].kind}`).toBe(`${label}:null`);
+      expect(`${label}:${rows.length}`).toBe(`${label}:0`);
       expect(`${label}:${leakToken(rows)}`).toBe(`${label}:null`);
     }
   });

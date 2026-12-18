@@ -2,18 +2,18 @@
  * Cat7-1: the unscoped `getTimeline` read keeps a planner-proof shape.
  *
  * Protects: once planner statistics exist (F4b's automatic ANALYZE), the
- * unscoped read still reaches `pages` only through full `(source_id, slug)`
- * index probes, and it still returns every same-slug page's entries across
- * sources.
- * Fails when: the read filters `pages` by slug alone, so with statistics the
- * planner drives from pages and scans all of `pages_source_slug_key` (no index
- * leads with slug): gbrain-evals' Cat 7 get_timeline at 1,000 pages doubled.
+ * unscoped owner lookup still uses full `(source_id, slug)` index probes,
+ * while provenance pointers use their page-id index; the read returns every
+ * same-slug owner's entries across sources.
+ * Fails when: the owner lookup filters `pages` by slug alone, so with
+ * statistics the planner scans `pages_source_slug_key` (no index leads with
+ * slug): gbrain-evals' Cat 7 get_timeline at 1,000 pages doubled.
  * Seams: none; in-memory PGLite (the SQL is shared with Postgres, whose plan
  * is pinned in test/e2e/engine-parity.test.ts).
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { PGLiteEngine } from '../src/core/pglite-engine.ts';
-import { timelinePageScans } from './helpers/timeline-plan.ts';
+import { isTimelinePointerScan, timelinePageScans } from './helpers/timeline-plan.ts';
 
 let engine: PGLiteEngine;
 beforeAll(async () => {
@@ -31,11 +31,18 @@ afterAll(async () => { await engine.disconnect(); });
 test('with planner statistics the unscoped read probes pages by (source_id, slug), never by slug alone', async () => {
   for (const slug of ['people/person-7', 'people/person-500']) {
     const scans = await timelinePageScans(engine, slug);
-    expect(scans.length).toBeGreaterThan(0);
-    for (const scan of scans) {
+    const ownerScans = scans.filter(scan => scan.alias === 'owner_probe');
+    const pointerScans = scans.filter(isTimelinePointerScan);
+    expect(ownerScans.length).toBeGreaterThan(0);
+    expect(pointerScans.length).toBe(3);
+    for (const scan of ownerScans) {
       expect(scan.node).toMatch(/Index/);
       expect(scan.cond).toContain('source_id');
       expect(scan.cond).toContain('slug');
+    }
+    for (const scan of pointerScans) {
+      expect(scan.node).toMatch(/Index/);
+      expect(scan.cond).toContain('id');
     }
   }
 });

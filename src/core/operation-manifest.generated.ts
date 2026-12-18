@@ -652,7 +652,7 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
         "items": {
           "type": "string"
         },
-        "description": "Narrow to these sources (omit or [] for all you can read).",
+        "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
         "fullSurfaceOnly": true
       }
     },
@@ -1431,7 +1431,7 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
         "items": {
           "type": "string"
         },
-        "description": "Narrow to these sources (omit or [] for all you can read)."
+        "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read."
       },
       "types": {
         "type": "array",
@@ -1675,7 +1675,7 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
         "items": {
           "type": "string"
         },
-        "description": "Narrow to these sources (omit or [] for all you can read)."
+        "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read."
       },
       "cross_modal": {
         "type": "string",
@@ -2564,7 +2564,7 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
         "items": {
           "type": "string"
         },
-        "description": "Narrow to these sources (omit or [] for all you can read)."
+        "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read."
       }
     },
     "scope": "read",
@@ -5971,6 +5971,19 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
       "limit": {
         "type": "number",
         "description": "Max timeline rows (default 50)."
+      },
+      "min_trust": {
+        "type": "string",
+        "enum": [
+          "user_confirmed",
+          "operator_curated",
+          "tool_observed",
+          "agent_written",
+          "unknown",
+          "external_untrusted"
+        ],
+        "description": "Lowest trust tier to return (the connection floor still applies).",
+        "fullSurfaceOnly": true
       }
     },
     "cliHints": {
@@ -6079,7 +6092,7 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
         "items": {
           "type": "string"
         },
-        "description": "Narrow to these sources (omit or [] for all you can read)."
+        "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read."
       }
     },
     "cliHints": {
@@ -6399,7 +6412,7 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
         "items": {
           "type": "string"
         },
-        "description": "Narrow to these sources (omit or [] for all you can read).",
+        "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
         "fullSurfaceOnly": true
       },
       "since": {
@@ -7151,7 +7164,7 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
         "items": {
           "type": "string"
         },
-        "description": "Narrow to these sources (omit or [] for all you can read)."
+        "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read."
       }
     },
     "cliHints": {

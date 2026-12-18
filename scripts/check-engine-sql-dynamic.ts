@@ -58,6 +58,7 @@ const VETTED_BUILDERS: Record<string, string> = {
   privatePagesFilterFragment: 'src/core/search/private-visibility.ts: constant visibility predicate over a caller alias',
   privacyPartSql: 'src/core/search/private-visibility.ts: constant visibility, alias and declared-lineage predicate for the fixture-only addEventEntry input-page guard; receives the fixed pages alias',
   privatePagesFilterForCaller: 'src/core/search/private-visibility.ts: privatePagesFilterFragment ORed with the private-readable source ids, each checked by isValidSourceId (alphabet [a-z0-9-], no quote) before it is quoted in',
+  callerAccessAllowedSql: 'src/core/search/private-visibility.ts: constant caller page-reader and folder-rule predicate over a caller alias; privacy remains a separate policy choice',
   privateLinkOriginFilterForCaller: 'src/core/search/private-visibility.ts: constant link-origin predicate ORed with isValidSourceId-checked private-readable source ids',
   privateTimelineEventFilterForCaller: 'src/core/search/private-visibility.ts: constant timeline-event predicate ORed with isValidSourceId-checked private-readable source ids',
   ownerOnlyTakeAllowedSql: 'src/core/search/private-visibility.ts: empty for the owner, else NOT the owner-only lineage test (access/owner-only.ts) on a code-provided take alias: constant function names and table literal, no values',

@@ -1013,6 +1013,18 @@ export async function localFederatedSourceIds(
   return federatedSetFor(await liveSourceRows(engine), sourceId);
 }
 
+/**
+ * Timeline pointers keep the caller's source grant independent from the
+ * selected owner page. Unlike unqualified search, this grant is also computed
+ * when a local caller explicitly selected its owner source with `--source`.
+ */
+export async function localTimelineProvenanceSourceIds(
+  engine: BrainEngine,
+  sourceId: string,
+): Promise<string[] | undefined> {
+  return federatedSetFor(await liveSourceRows(engine), sourceId);
+}
+
 /** A source marked explicit-only is available to named reads, not implicit search. */
 function isExplicitSearchOnly(config: unknown): boolean {
   return parseSourceConfig(config).explicit_search_only === true;
