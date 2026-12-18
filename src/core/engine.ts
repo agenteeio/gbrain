@@ -2,7 +2,6 @@ import type { PageKey, PageSnapshot, PageSnapshotOptions, PageWriteOptions } fro
 import type { EngineCapabilities } from './engine-capabilities.ts';
 import type { OwnerOnlyTriggerState } from './access/owner-only-marks.ts';
 import type { AddEventEntryContext, AddEventEntryParams, AddEventEntryResult } from './timeline-event-entry.ts';
-import type { SetStateFactEntryContext, SetStateFactEntryParams, SetStateFactEntryResult } from './state-fact-entry.ts';
 export type { AddEventEntryContext, AddEventEntryHold, AddEventEntryLiveRequirements, AddEventEntryParams, AddEventEntryResult, AddEventEntryStoredRow, AddEventEntryWrite, AddEventEntryWriteReceipt } from './timeline-event-entry.ts';
 export type { SetStateFactEntryContext, SetStateFactEntryHold, SetStateFactEntryLiveRequirements, SetStateFactEntryParams, SetStateFactEntryResult } from './state-fact-entry.ts';
 import type { GetVersionsOpts, PageVersionRows } from './page-state/version-types.ts';
@@ -1996,8 +1995,6 @@ export interface BrainEngine {
   // Timeline
   /** Fixture-only event timeline write; Postgres and on-disk PGLite return `write_tool_not_enabled`. */
   addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult>;
-  /** Local-only state-fact write; Postgres and on-disk PGLite return `write_tool_not_enabled`. */
-  setStateFactEntry(params: SetStateFactEntryParams, ctx: SetStateFactEntryContext): Promise<SetStateFactEntryResult>;
   /** Resolve one active timeline provenance pointer inside the admitted source set. */
   getTimelinePagePointer(pageId: number, opts?: { sourceIds?: string[] }): Promise<TimelinePagePointer | null>;
   /**
