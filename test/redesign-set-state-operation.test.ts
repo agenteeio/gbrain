@@ -301,7 +301,7 @@ describe('set_state public-page and source checks', () => {
       [2_147_483_647, 'page_unavailable'],
       [deletedId, 'page_unavailable'],
       [f.foreignArchivePageId, 'page_unavailable'],
-      [f.ordinaryPageId, 'invalid_params'],
+      [f.ordinaryPageId, 'archive_page_invalid'],
       [privateId, 'page_unavailable'],
       [restrictedId, 'page_unavailable'],
       [memberId, 'page_unavailable'],
