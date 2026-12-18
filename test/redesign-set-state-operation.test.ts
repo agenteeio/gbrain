@@ -13,6 +13,7 @@ import { withTrustPromotion } from '../src/core/persistence/context.ts';
 import { effectiveWriteTrust } from '../src/core/trust/tier.ts';
 import { __resetPrivateVisibilityCacheForTests } from '../src/core/search/private-visibility.ts';
 import { runCli } from './helpers/cli-spawn.ts';
+import { withEnv } from './helpers/with-env.ts';
 
 const operation = operations.find(candidate => candidate.name === 'set_state')!;
 let engine!: BrainEngine;
@@ -300,7 +301,7 @@ describe('set_state public-page and source checks', () => {
       [2_147_483_647, 'page_unavailable'],
       [deletedId, 'page_unavailable'],
       [f.foreignArchivePageId, 'page_unavailable'],
-      [f.ordinaryPageId, 'page_unavailable'],
+      [f.ordinaryPageId, 'invalid_params'],
       [privateId, 'page_unavailable'],
       [restrictedId, 'page_unavailable'],
       [memberId, 'page_unavailable'],
@@ -365,26 +366,24 @@ describe('set_state public-page and source checks', () => {
     await createPage(engine, f.sourceId, originSlug, 'note', { visibility: 'private' });
     await createPage(engine, f.sourceId, derivedEntitySlug, 'person', { derived_from: originSlug });
 
-    const previousHatch = process.env.GBRAIN_REMOTE_PRIVATE_PAGES;
-    process.env.GBRAIN_REMOTE_PRIVATE_PAGES = '1';
-    __resetPrivateVisibilityCacheForTests();
-    try {
-      const cases: Array<{ extra: Record<string, unknown>; field: string; code: string; slug?: string }> = [
-        { extra: { source_page_id: derivedArchiveId }, field: 'source_page_id', code: 'page_unavailable' },
-        { extra: { caused_by_event: derivedCauseId }, field: 'caused_by_event', code: 'page_unavailable' },
-        { extra: { slug: derivedEntitySlug }, field: 'slug', code: 'page_not_public', slug: derivedEntitySlug },
-      ];
-      for (const item of cases) {
-        const warnings: string[] = [];
-        await expect(dispatch(f, args(f, item.extra), warnings)).rejects.toBeDefined();
-        expect(warnings.map(parseRefusal)).toEqual([{ operation: 'set_state', field: item.field, code: item.code }]);
-        expect(await stateCount(engine, f.sourceId, item.slug ?? f.entitySlug)).toBe(0);
-      }
-    } finally {
-      if (previousHatch === undefined) delete process.env.GBRAIN_REMOTE_PRIVATE_PAGES;
-      else process.env.GBRAIN_REMOTE_PRIVATE_PAGES = previousHatch;
+    await withEnv({ GBRAIN_REMOTE_PRIVATE_PAGES: '1' }, async () => {
       __resetPrivateVisibilityCacheForTests();
-    }
+      try {
+        const cases: Array<{ extra: Record<string, unknown>; field: string; code: string; slug?: string }> = [
+          { extra: { source_page_id: derivedArchiveId }, field: 'source_page_id', code: 'page_unavailable' },
+          { extra: { caused_by_event: derivedCauseId }, field: 'caused_by_event', code: 'page_unavailable' },
+          { extra: { slug: derivedEntitySlug }, field: 'slug', code: 'page_not_public', slug: derivedEntitySlug },
+        ];
+        for (const item of cases) {
+          const warnings: string[] = [];
+          await expect(dispatch(f, args(f, item.extra), warnings)).rejects.toBeDefined();
+          expect(warnings.map(parseRefusal)).toEqual([{ operation: 'set_state', field: item.field, code: item.code }]);
+          expect(await stateCount(engine, f.sourceId, item.slug ?? f.entitySlug)).toBe(0);
+        }
+      } finally {
+        __resetPrivateVisibilityCacheForTests();
+      }
+    });
   });
 
   test('treats a non-null empty page_readers array as restricted', async () => {

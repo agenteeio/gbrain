@@ -242,8 +242,7 @@ export const operations: Operation[] = [
   ...loopsOperations, ...questionsOperations, ...noticesOperations, // + agent contract v1 A6 mute_notice — ops/notices.ts
 ];
 
-// Area taxonomy + output redaction: one finalize step shared with the CLI's
-// per-op loader (src/core/operation-load.ts).
+// Shared CLI and MCP operation finalization.
 for (const op of operations) finalizeOperation(op);
 
 export const operationsByName = Object.fromEntries(

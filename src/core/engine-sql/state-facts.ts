@@ -94,7 +94,7 @@ function opaquePointerHold(
   remote: boolean,
 ): SetStateFactEntryHold | null {
   if (!result || !remote) return result;
-  return ['cross_source_refused', 'page_not_public', 'page_not_readable', 'archive_page_invalid'].includes(result.code)
+  return ['cross_source_refused', 'page_not_public', 'page_not_readable'].includes(result.code)
     ? hold('page_unavailable', field)
     : result;
 }
@@ -152,7 +152,6 @@ async function publicAndReadable(
       ...readScope,
       sourceId: page.source_id,
       excludePrivate: true,
-      requireLiveSource: true,
     });
     if (!visible || visible.deleted_at != null) return hold('page_not_readable', field);
   } catch {

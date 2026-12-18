@@ -269,6 +269,7 @@
           "setEmotionalWeightBatch: (rows: EmotionalWeightWriteRow[]) => Promise<number>",
           "setPageAliases: (slug: string, sourceId: string, aliasNorms: string[], opts?: { inline?: boolean; }) => Promise<void>",
           "setPageEmbeddingSignature: (slug: string, opts: { sourceId?: string; signature: string; }) => Promise<void>",
+          "setStateFactEntry: (params: SetStateFactEntryParams, ctx: SetStateFactEntryContext) => Promise<SetStateFactEntryResult>",
           "slugsEndingIn: (sourceId: string, word: string) => Promise<string[]>",
           "softDeletePage: (slug: string, opts?: { sourceId?: string; }) => Promise<{ slug: string; } | null>",
           "softDeletePages: (slugs: string[], opts: { sourceId: string; }) => Promise<string[]>",
@@ -4063,6 +4064,7 @@
           "setEmotionalWeightBatch: (rows: EmotionalWeightWriteRow[]) => Promise<number>",
           "setPageAliases: (slug: string, sourceId: string, aliasNorms: string[], opts?: { inline?: boolean; }) => Promise<void>",
           "setPageEmbeddingSignature: (slug: string, opts: { sourceId?: string; signature: string; }) => Promise<void>",
+          "setStateFactEntry: (params: SetStateFactEntryParams, ctx: SetStateFactEntryContext) => Promise<SetStateFactEntryResult>",
           "slugsEndingIn: (sourceId: string, word: string) => Promise<string[]>",
           "softDeletePage: (slug: string, opts?: { sourceId?: string; }) => Promise<{ slug: string; } | null>",
           "softDeletePages: (slugs: string[], opts: { sourceId: string; }) => Promise<string[]>",
@@ -4464,7 +4466,7 @@
         "kind": "type",
         "name": "SetStateFactEntryHold",
         "signature": [
-          "{ code: \"write_tool_not_enabled\" | \"live_requirements_invalid\" | \"page_unavailable\" | \"page_not_public\" | \"page_not_readable\" | \"cross_source_refused\" | \"archive_page_invalid\" | \"checkout_backed_source\" | \"revision_conflict\" | \"supersede_unavailable\"; field: \"engine\" | \"slug\" | \"source_page_id\" | \"caused_by_event\" | \"supersedes_fact_id\" | \"expected_revision\"; reason: string; }"
+          "{ code: \"write_tool_not_enabled\" | \"live_requirements_invalid\" | \"page_unavailable\" | \"page_not_public\" | \"page_not_readable\" | \"cross_source_refused\" | \"archive_page_invalid\" | \"checkout_backed_source\" | \"revision_conflict\" | \"supersede_unavailable\" | \"write_gate_blocked\"; field: \"engine\" | \"slug\" | \"source_page_id\" | \"caused_by_event\" | \"supersedes_fact_id\" | \"expected_revision\"; reason: string; }"
         ]
       },
       {
@@ -4473,6 +4475,7 @@
           "expectedRevision?: string | undefined",
           "force?: boolean | undefined",
           "readScope: PageReadScope",
+          "remote?: boolean | undefined",
           "targetSourceId: string"
         ],
         "name": "SetStateFactEntryLiveRequirements"
