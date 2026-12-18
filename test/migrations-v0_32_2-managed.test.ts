@@ -27,7 +27,7 @@
  */
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { __testing } from '../src/commands/migrations/v0_32_2.ts';
 import type { OrchestratorOpts } from '../src/commands/migrations/types.ts';
@@ -36,6 +36,7 @@ import type { BrainEngine } from '../src/core/engine.ts';
 import { parseFactsFence, renderFactsTable, replaceOrInsertFactsFence } from '../src/core/facts-fence.ts';
 import { serializePageToMarkdown } from '../src/core/markdown.ts';
 import { submitPageMutation } from '../src/core/persistence/page-mutations.ts';
+import { installFaultHook } from '../src/core/persistence/fault-points.ts';
 import { maintenancePreflight, submitFactFenceAdoption } from '../src/core/persistence/prepared-maintenance.ts';
 import { managedBrain } from './helpers/managed-brain.ts';
 import { LEGACY_DB_ONLY_SLUG, LEGACY_FILE_SLUG, seedLegacyManagedContent, type LegacySeed } from './helpers/managed-legacy-fixture.ts';
@@ -86,6 +87,7 @@ for (const backend of testBackends()) {
       const snapshot = (await engine.readPageSnapshot(LEGACY_FILE_SLUG, { sourceId: 'default' }))!;
       const file = join(root, `${LEGACY_FILE_SLUG}.md`);
       const fileBefore = readFileSync(file, 'utf8');
+      const fileInodeBefore = statSync(file).ino;
       const [occupied] = await engine.executeRaw<{ max_row_num: number | null }>(
         'SELECT max(row_num)::int AS max_row_num FROM facts WHERE source_id=$1 AND source_markdown_slug=$2',
         ['default', LEGACY_FILE_SLUG]);
@@ -97,10 +99,23 @@ for (const backend of testBackends()) {
           notability: 'medium', source: 'set_state', active: true },
       ]));
 
-      await expect(submitFactFenceAdoption(engine, authority, LEGACY_FILE_SLUG, {
-        content, expectedRevision: snapshot.revision, assignments: [{ id: stateFactId, row_num: rowNum }], file: true,
-      })).rejects.toMatchObject({ code: 'revision_conflict' });
+      const publicationPoints: string[] = [];
+      installFaultHook(point => {
+        if (point === 'consumer:prepared' || point === 'publication:before_publication') publicationPoints.push(point);
+      });
+      try {
+        await expect(submitFactFenceAdoption(engine, authority, LEGACY_FILE_SLUG, {
+          content, expectedRevision: snapshot.revision, assignments: [{ id: stateFactId, row_num: rowNum }], file: true,
+        })).rejects.toMatchObject({
+          code: 'revision_conflict',
+          message: 'A legacy fact changed, was already adopted or moved to another owner before adoption.',
+        });
+      } finally {
+        installFaultHook(undefined);
+      }
+      expect(publicationPoints).toEqual([]);
       expect(readFileSync(file, 'utf8')).toBe(fileBefore);
+      expect(statSync(file).ino).toBe(fileInodeBefore);
       expect(await engine.executeRaw('SELECT source, row_num, expired_at FROM facts WHERE id=$1', [stateFactId]))
         .toEqual([{ source: 'set_state', row_num: null, expired_at: null }]);
     }, { databaseUrl, setup: async ({ engine, root }) => {
