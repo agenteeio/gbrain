@@ -1,6 +1,6 @@
 /** P7c slice 1: public-only set_state write boundary, MCP dispatch and real CLI. */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -178,7 +178,7 @@ function toolPayload<T = Record<string, unknown>>(
 }
 
 beforeAll(async () => {
-  scratch = mkdtempSync(join(tmpdir(), 'gbrain-set-state-operation-'));
+  scratch = realpathSync(mkdtempSync(join(tmpdir(), 'gbrain-set-state-operation-')));
   databasePath = join(scratch, 'brain.pglite');
   const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
   engine = new PGLiteEngine();
@@ -710,21 +710,26 @@ describe('set_state real CLI acceptance', () => {
     mkdirSync(contentRoot, { recursive: true });
     const entitySlug = `people/checkout-state-${unique()}`;
     const archiveSlug = `archive/checkout-state-${unique()}`;
-    const entityFile = join(contentRoot, `${entitySlug}.md`);
-    const archiveFile = join(contentRoot, `${archiveSlug}.md`);
+    // Prebind the unmanaged fixture so init preserves this root; a fresh --content-root is GBrain-owned, not syncable.
+    const cliDatabasePath = join(cliHome, '.gbrain', 'brain.pglite');
+    await cliEngine.connect({ database_path: cliDatabasePath });
+    await cliEngine.initSchema();
+    await cliEngine.executeRaw('UPDATE sources SET local_path=$1 WHERE id=$2', [contentRoot, 'default']);
+    await cliEngine.putPage(entitySlug, {
+      type: 'person', title: entitySlug,
+      compiled_truth: `Synthetic checkout entity.\n\n## Facts\n\n${renderFactsTable([])}`,
+    }, { sourceId: 'default' });
+    await cliEngine.putPage(archiveSlug, {
+      type: 'source', title: archiveSlug, compiled_truth: 'Synthetic public archive.',
+    }, { sourceId: 'default' });
+    await cliEngine.disconnect();
+
     const env = { GBRAIN_NO_BANNER: '1', GBRAIN_BACKUP_CHECK: '0' };
     const run = (argv: string[]) => runCli(argv, { home: cliHome, env, timeoutMs: 180_000 });
 
     const initialized = await run(['init', '--pglite', '--no-embedding', '--non-interactive', '--content-root', contentRoot, '--json']);
-    expect(initialized.exitCode).toBe(0);
-    mkdirSync(dirname(entityFile), { recursive: true });
-    mkdirSync(dirname(archiveFile), { recursive: true });
-    writeFileSync(entityFile, `---\ntype: person\ntitle: ${entitySlug}\n---\n\nSynthetic checkout entity.\n\n## Facts\n\n${renderFactsTable([])}\n`);
-    writeFileSync(archiveFile, `---\ntype: source\ntitle: ${archiveSlug}\n---\n\nSynthetic public archive.\n`);
-    const synced = await run(['sync', '--source', 'default', '--json']);
-    expect(synced.exitCode).toBe(0);
+    expect(initialized.exitCode, initialized.stderr).toBe(0);
 
-    const cliDatabasePath = join(cliHome, '.gbrain', 'brain.pglite');
     await cliEngine.connect({ database_path: cliDatabasePath });
     const [source] = await cliEngine.executeRaw<{ local_path: string | null }>('SELECT local_path FROM sources WHERE id=$1', ['default']);
     expect(source?.local_path).toBe(contentRoot);

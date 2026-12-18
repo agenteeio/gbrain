@@ -57,11 +57,6 @@ for (const backend of testBackends()) {
     await managedBrain(async ({ engine }) => {
       const authority = (await maintenancePreflight(engine, 'default'))!;
       const snapshot = (await engine.readPageSnapshot(LEGACY_DB_ONLY_SLUG, { sourceId: 'default' }))!;
-      const inserted = await engine.insertFact({
-        fact: 'Synthetic managed state fact', kind: 'state', visibility: 'world',
-        entity_slug: LEGACY_DB_ONLY_SLUG, source: 'set_state',
-      }, { source_id: 'default' });
-      stateFactId = inserted.id;
       const fenceFacts = parseFactsFence(snapshot.page.compiled_truth).facts;
       const rowNum = Math.max(0, ...fenceFacts.map(fact => fact.rowNum)) + 1;
       const content = replaceOrInsertFactsFence(serializePageToMarkdown(snapshot.page, snapshot.tags), renderFactsTable([
@@ -70,11 +65,18 @@ for (const backend of testBackends()) {
       ]));
 
       await expect(submitFactFenceAdoption(engine, authority, LEGACY_DB_ONLY_SLUG, {
-        content, expectedRevision: snapshot.revision, assignments: [{ id: inserted.id, row_num: rowNum }], file: false,
+        content, expectedRevision: snapshot.revision, assignments: [{ id: stateFactId, row_num: rowNum }], file: false,
       })).rejects.toMatchObject({ code: 'revision_conflict' });
       expect(await engine.executeRaw('SELECT source, row_num, expired_at FROM facts WHERE id=$1', [stateFactId]))
         .toEqual([{ source: 'set_state', row_num: null, expired_at: null }]);
-    }, { databaseUrl, setup: async ({ engine, root }) => { await seedLegacyManagedContent(engine, root); } });
+    }, { databaseUrl, setup: async ({ engine, root }) => {
+      await seedLegacyManagedContent(engine, root);
+      const inserted = await engine.insertFact({
+        fact: 'Synthetic managed state fact', kind: 'state', visibility: 'world',
+        entity_slug: LEGACY_DB_ONLY_SLUG, source: 'set_state',
+      }, { source_id: 'default' });
+      stateFactId = inserted.id;
+    } });
   }, 120_000);
 
   test(`${backend}: legacy facts are fenced through the coordinator and adopted in place`, async () => {
