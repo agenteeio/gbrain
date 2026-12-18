@@ -1399,6 +1399,7 @@
           "setEmotionalWeightBatch: (rows: EmotionalWeightWriteRow[]) => Promise<number>",
           "setPageAliases: (slug: string, sourceId: string, aliasNorms: string[], opts?: { inline?: boolean; }) => Promise<void>",
           "setPageEmbeddingSignature: (slug: string, opts: { sourceId?: string; signature: string; }) => Promise<void>",
+          "setStateFactEntry: (_params: SetStateFactEntryParams, _ctx: SetStateFactEntryContext) => Promise<SetStateFactEntryResult>",
           "slugsEndingIn: (sourceId: string, word: string) => Promise<string[]>",
           "softDeletePage: (slug: string, opts?: { sourceId?: string; }) => Promise<{ slug: string; } | null>",
           "softDeletePages: (slugs: string[], opts: { sourceId: string; }) => Promise<string[]>",
@@ -4446,6 +4447,59 @@
           "executeRaw: <T = Record<string, unknown>>(sql: string, params?: unknown[], opts?: { signal?: AbortSignal; prepare?: boolean; }) => Promise<T[]>"
         ],
         "name": "ReservedConnection"
+      },
+      {
+        "kind": "interface",
+        "members": [
+          "attribution: WriteAttribution",
+          "dryRun?: boolean | undefined",
+          "live?: boolean | undefined",
+          "managed: boolean",
+          "requirements?: SetStateFactEntryLiveRequirements | undefined",
+          "trust: WriteTrust"
+        ],
+        "name": "SetStateFactEntryContext"
+      },
+      {
+        "kind": "type",
+        "name": "SetStateFactEntryHold",
+        "signature": [
+          "{ code: \"write_tool_not_enabled\" | \"live_requirements_invalid\" | \"page_unavailable\" | \"page_not_public\" | \"page_not_readable\" | \"cross_source_refused\" | \"archive_page_invalid\" | \"checkout_backed_source\" | \"revision_conflict\" | \"supersede_unavailable\"; field: \"engine\" | \"slug\" | \"source_page_id\" | \"caused_by_event\" | \"supersedes_fact_id\" | \"expected_revision\"; reason: string; }"
+        ]
+      },
+      {
+        "kind": "interface",
+        "members": [
+          "expectedRevision?: string | undefined",
+          "force?: boolean | undefined",
+          "readScope: PageReadScope",
+          "targetSourceId: string"
+        ],
+        "name": "SetStateFactEntryLiveRequirements"
+      },
+      {
+        "kind": "interface",
+        "members": [
+          "caused_by_event?: number | undefined",
+          "claim_metric?: string | undefined",
+          "claim_period?: string | undefined",
+          "claim_unit?: string | undefined",
+          "claim_value?: number | undefined",
+          "fact: string",
+          "slug: string",
+          "source_id: string",
+          "source_page_id: number",
+          "supersedes_fact_id?: number | undefined",
+          "valid_from?: Date | undefined"
+        ],
+        "name": "SetStateFactEntryParams"
+      },
+      {
+        "kind": "type",
+        "name": "SetStateFactEntryResult",
+        "signature": [
+          "SetStateFactEntryHold | SetStateFactEntryPreview | SetStateFactEntryWrite"
+        ]
       },
       {
         "kind": "interface",
@@ -7664,6 +7718,7 @@
           "setEmotionalWeightBatch: (rows: EmotionalWeightWriteRow[]) => Promise<number>",
           "setPageAliases: (slug: string, sourceId: string, aliasNorms: string[], opts?: { inline?: boolean; }) => Promise<void>",
           "setPageEmbeddingSignature: (slug: string, opts: { sourceId?: string; signature: string; }) => Promise<void>",
+          "setStateFactEntry: (params: SetStateFactEntryParams, ctx: SetStateFactEntryContext) => Promise<SetStateFactEntryResult>",
           "slugsEndingIn: (sourceId: string, word: string) => Promise<string[]>",
           "softDeletePage: (slug: string, opts?: { sourceId?: string; }) => Promise<{ slug: string; } | null>",
           "softDeletePages: (slugs: string[], opts: { sourceId: string; }) => Promise<string[]>",

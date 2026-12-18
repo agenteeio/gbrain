@@ -10,6 +10,17 @@ import { inertText } from '../core/agent-output.ts';
 import type { OperationMeta, ParamDef } from '../core/ops/contract.ts';
 import { usageError } from './cli-error.ts';
 import { addEventSchemaRefusal, isAddEventPageIdParam, parseAddEventPageIdToken } from '../core/ops/add-event-refusal.ts';
+import { parseSetStateIdToken, setStateSchemaRefusal } from '../core/ops/set-state-refusal.ts';
+
+export function operationSchemaRefusal(
+  operation: string,
+  field: string,
+  code: 'missing_required' | 'missing_flag_value' | 'invalid_params',
+): Error | null {
+  if (operation === 'add_event') return addEventSchemaRefusal(field, code);
+  if (operation === 'set_state') return setStateSchemaRefusal(field, code);
+  return null;
+}
 
 /** Coerce one raw CLI token for `op.params[key]`; `positional` labels a positional slot instead of a flag. */
 export function opParamValue(op: OperationMeta, key: string, def: ParamDef | undefined, raw: string, positional = false): unknown {
@@ -19,6 +30,11 @@ export function opParamValue(op: OperationMeta, key: string, def: ParamDef | und
   if (op.name === 'add_event' && isAddEventPageIdParam(key)) {
     const parsed = parseAddEventPageIdToken(raw);
     if (parsed === null) throw addEventSchemaRefusal(key, 'invalid_page_id');
+    return parsed;
+  }
+  if (op.name === 'set_state' && ['source_page_id', 'caused_by_event', 'supersedes_fact_id'].includes(key)) {
+    const parsed = parseSetStateIdToken(raw);
+    if (parsed === null) throw setStateSchemaRefusal(key, 'invalid_page_id');
     return parsed;
   }
   if (def.type === 'number' || def.type === 'integer') {

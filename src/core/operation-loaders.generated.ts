@@ -48,6 +48,7 @@ const load_schema_packs = () => import('./ops/schema-packs.ts') as Promise<Recor
 const load_search_exact = () => import('./ops/search-exact.ts') as Promise<Record<string, unknown>>;
 const load_search = () => import('./ops/search.ts') as Promise<Record<string, unknown>>;
 const load_secrets = () => import('./ops/secrets.ts') as Promise<Record<string, unknown>>;
+const load_set_state = () => import('./ops/set-state.ts') as Promise<Record<string, unknown>>;
 const load_skillopt = () => import('./ops/skillopt.ts') as Promise<Record<string, unknown>>;
 const load_skills_catalog = () => import('./ops/skills-catalog.ts') as Promise<Record<string, unknown>>;
 const load_sources = () => import('./ops/sources.ts') as Promise<Record<string, unknown>>;
@@ -229,6 +230,7 @@ export const OPERATION_LOADERS: Record<string, readonly [() => Promise<Record<st
   "context_pack": [load_facts, "factsOperations"],
   "delta": [load_facts, "factsOperations"],
   "forget_fact": [load_facts, "factsOperations"],
+  "set_state": [load_set_state, "setStateOperations"],
   "purge_fact": [load_purge, "purgeOperations"],
   "list_page_purges": [load_purge, "purgeOperations"],
   "unpurge_page": [load_purge, "purgeOperations"],

@@ -4106,6 +4106,7 @@
         "setEmotionalWeightBatch": "none",
         "setPageAliases": "none",
         "setPageEmbeddingSignature": "none",
+        "setStateFactEntry": "none",
         "slugsEndingIn": "none",
         "softDeletePage": "none",
         "softDeletePages": "none",

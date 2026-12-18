@@ -31,6 +31,7 @@ export { hasPostgresCancellationCapability } from './postgres-engine/cancellatio
 import type {
   BrainEngine,
   AddEventEntryContext, AddEventEntryParams, AddEventEntryResult,
+  SetStateFactEntryContext, SetStateFactEntryParams, SetStateFactEntryResult,
   BatchOpts,
   LinkBatchInput, TimelineBatchInput,
   ReservedConnection,
@@ -2034,6 +2035,9 @@ export class PostgresEngine implements BrainEngine {
 
   // Timeline
   async addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult> { return runAddEventEntry(this, tx => (tx as PostgresEngine).engineSql, params, ctx, false); }
+  async setStateFactEntry(_params: SetStateFactEntryParams, _ctx: SetStateFactEntryContext): Promise<SetStateFactEntryResult> {
+    return { code: 'write_tool_not_enabled', field: 'engine', reason: 'State-fact writes are enabled only on local unmanaged PGLite brains.' };
+  }
 
   async getTimelinePagePointer(pageId: number, opts?: { sourceIds?: string[] }): Promise<TimelinePagePointer | null> {
     return timelineImpl.getTimelinePagePointer(unscopedExecutor(this.engineSql, 'timeline: unscoped on master (EO4 inventory)'), pageId, opts);

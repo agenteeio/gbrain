@@ -21,6 +21,7 @@ import type { OperationError } from '../core/ops/contract.ts';
 import { invalidParam } from '../core/ops/op-fix.ts';
 import type { Action } from '../core/agent-output.ts';
 import { addEventSchemaRefusal, isAddEventPageIdParam, isValidAddEventPageId } from '../core/ops/add-event-refusal.ts';
+import { isValidSetStateId, setStateSchemaRefusal } from '../core/ops/set-state-refusal.ts';
 
 /** One validation failure: the message (never echoes the caller's value) and the param it names. */
 export interface ParamValidationFailure { message: string; param: string }
@@ -35,6 +36,10 @@ export function findInvalidParam(op: Operation, params: Record<string, unknown>)
     if (op.name === 'add_event' && isAddEventPageIdParam(key) && params[key] !== undefined
       && !isValidAddEventPageId(params[key])) {
       return fail(`Parameter "${key}" must be a positive safe integer page id within the database key range`);
+    }
+    if (op.name === 'set_state' && ['source_page_id', 'caused_by_event', 'supersedes_fact_id'].includes(key)
+      && params[key] !== undefined && params[key] !== null && !isValidSetStateId(params[key])) {
+      return fail(`Parameter "${key}" must be a positive safe integer id within the database key range`);
     }
     if (params[key] !== undefined && params[key] !== null) {
       const val = params[key];
@@ -84,6 +89,13 @@ export function schemaInvalidParams(
           : failure.param === 'summary' ? 'invalid_summary'
             : 'invalid_params';
     return addEventSchemaRefusal(failure.param, code, ctx.logger);
+  }
+  if (op.name === 'set_state') {
+    const code = failure.param === 'source_page_id' && (params?.source_page_id === undefined || params.source_page_id === null)
+      ? 'missing_required'
+      : ['source_page_id', 'caused_by_event', 'supersedes_fact_id'].includes(failure.param) ? 'invalid_page_id'
+        : 'invalid_params';
+    return setStateSchemaRefusal(failure.param, code, ctx.logger);
   }
   const fix = params && ctx.remote !== false ? retryWithValidParam(op, failure, params) : undefined;
   return invalidParam({ remote: ctx.remote ?? true, transport: ctx.transport }, op.cliHints?.name && ctx.remote === false ? op.cliHints.name : op.name,

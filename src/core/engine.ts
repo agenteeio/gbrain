@@ -3,6 +3,7 @@ import type { EngineCapabilities } from './engine-capabilities.ts';
 import type { OwnerOnlyTriggerState } from './access/owner-only-marks.ts';
 import type { AddEventEntryContext, AddEventEntryParams, AddEventEntryResult } from './timeline-event-entry.ts';
 export type { AddEventEntryContext, AddEventEntryHold, AddEventEntryLiveRequirements, AddEventEntryParams, AddEventEntryResult, AddEventEntryStoredRow, AddEventEntryWrite, AddEventEntryWriteReceipt } from './timeline-event-entry.ts';
+export type { SetStateFactEntryContext, SetStateFactEntryHold, SetStateFactEntryLiveRequirements, SetStateFactEntryParams, SetStateFactEntryResult } from './state-fact-entry.ts';
 import type { GetVersionsOpts, PageVersionRows } from './page-state/version-types.ts';
 import type { PageSnapshotBatch } from './page-snapshot-batch.ts';
 import type { EntityKeyRow, EntityKeyRowsOpts } from './engine-sql/entity-keys.ts';

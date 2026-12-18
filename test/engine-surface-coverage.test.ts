@@ -157,6 +157,8 @@ const ENGINE_INTERNAL_HELPERS: readonly string[] = [
   'connectWithHeldLock',
   // #9227: whether this engine holds the datastore lock; the PGLite abandoned-claim release rests on it.
   'holdsDatastoreLock',
+  // P7c: operation-scoped state writer capability; deliberately outside BrainEngine so Rust stays unchanged.
+  'setStateFactEntry',
 ];
 
 /**
