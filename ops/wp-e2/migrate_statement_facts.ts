@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import type { BrainEngine } from '../../src/core/engine.ts';
+import type { BrainEngine, FactKind } from '../../src/core/engine.ts';
 import type { Page, PageInput } from '../../src/core/types.ts';
 
 export interface RunOptions {
@@ -28,7 +28,7 @@ interface PageIdentity {
 
 interface StatementPageData {
   page: Page;
-  kind: string;
+  kind: StatementFactKind;
   pageUuid: string;
   companySlug: string;
   client: string;
@@ -106,6 +106,12 @@ const REQUIRED_FACT_COLUMN = 'source_page_id';
 const FACT_SOURCE = 'client-fact-migration';
 const DEFAULT_BACKUP_DIR = 'agents/CTO/state/gbrain-wp-e2-backup-2311';
 const FACT_KINDS = new Set(['state', 'rule', 'preference']);
+type StatementFactKind = Extract<FactKind, 'state' | 'rule' | 'preference'>;
+
+function isStatementFactKind(kind: string): kind is StatementFactKind {
+  return FACT_KINDS.has(kind);
+}
+
 const DREAM_PAGE_PRIVACY_PATTERN = /\bjhc\b|jhc-makler|jhc-service|\bCASE-\d{4}-\d{4}\b|\bD-N-[A-Z0-9-]+\b|\bMED-DE-[A-Z0-9-]+\b|\bpatient\w*\b|\bdiagnos\w*\b|medical record|gesundheitsdaten|krankengeschichte|\bversicherungsnehmer\w*\b|\bversicherte[rsn]?\b|\b(?:brustkrebs|krebserkrank\w*|behandlung\w*|erkrankung\w*|krankheit\w*|arztbericht\w*|befund\w*|therapie\w*|schadenfall\w*|schadensfall\w*|schadennummer\w*|schadensnummer\w*)\b/i;
 
 class ReadbackMismatch extends Error {}
@@ -204,7 +210,7 @@ function optionalText(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
 }
 
-function extractStatementPage(page: Page, createdDate: string, kind: string): StatementPageData {
+function extractStatementPage(page: Page, createdDate: string, kind: StatementFactKind): StatementPageData {
   const frontmatter = page.frontmatter ?? {};
   const pageUuid = requireNonEmptyString(frontmatter.id, 'page_id');
   const companySlug = requireNonEmptyString(frontmatter.company_page, 'company_page');
@@ -756,7 +762,7 @@ export async function runMigrateStatementFacts(
       recordFailure(result, identity.slug, 'missing_kind');
       continue;
     }
-    if (!FACT_KINDS.has(kind)) {
+    if (!isStatementFactKind(kind)) {
       recordFailure(result, identity.slug, 'invalid_kind');
       continue;
     }
@@ -1039,7 +1045,7 @@ export function parsePageKinds(contents: string): Map<number, string> {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) continue;
     const entry = value as Record<string, unknown>;
     if (!('kind' in entry)) continue;
-    if (typeof entry.kind !== 'string' || !FACT_KINDS.has(entry.kind)) {
+    if (typeof entry.kind !== 'string' || !isStatementFactKind(entry.kind)) {
       throw new Error('invalid_pages_file_kind');
     }
     const rawId = entry.id;

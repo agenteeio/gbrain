@@ -1,0 +1,31 @@
+# Redesign base fix verification
+
+Base: `38f946584626d69293573db82b95d7843b780e6b`
+
+## Generators
+
+- `bun scripts/classify-tests.ts` — exit 1; `EPERM` while statting `test/snapshot-inputs-closure.test.ts`.
+- `bun scripts/build-qm-memory-contract.ts` — exit 1; `EPERM` reading `src/core/facts/derivation-inputs.ts`.
+- Neither command produced a generator diff. Generated outputs were not hand-edited.
+
+## Gates
+
+- `bun run check:regen-all` — exit 1. Six artifact checks reported stale because their inputs hit `EPERM`: behavior-change table, operation manifest, MCP tool catalog, plugin tree/persona variants, structural suites manifest, and QM memory-provider contract.
+- `bun run typecheck` — exit 2. TypeScript reported TS6053 for inaccessible `src/core/facts/derivation-inputs.ts`, `src/core/snapshot-schema-inputs.ts`, and `test/snapshot-inputs-closure.test.ts`.
+
+## Focused suites
+
+All three commands exited 1 before running any test cases. Each Bun summary was `0 pass, 1 fail, 1 error`, with the error caused by `EPERM` while loading an inaccessible input. Test-case counts are shown separately from the harness error.
+
+| Suite | Exit | Executed | Passed | Failed |
+|---|---:|---:|---:|---:|
+| `test/migrate-statement-facts.test.ts` | 1 | 0 | 0 | 0 |
+| `test/engine-sql-timeline-plan.test.ts` | 1 | 0 | 0 | 0 |
+| `test/operation-manifest.test.ts` | 1 | 0 | 0 | 0 |
+
+These are blocked empty runs, not passing test evidence. The first and second suites could not read `src/core/snapshot-schema-inputs.ts`; the third could not read `src/core/facts/derivation-inputs.ts`.
+
+## Diff check
+
+- `git diff --check -- ops/wp-e2/migrate_statement_facts.ts test/migrate-statement-facts.test.ts` — exit 0, no whitespace errors.
+- Unscoped `git diff --check` exited 0 but reported permission errors for 15 unrelated checkout paths, so the complete diff could not be inspected here.
