@@ -933,12 +933,11 @@ export async function runExtractFacts(
   // have a fence position for the redirect to migrate.
   let phantomResult: PhantomPassResult = emptyPhantomPassResult();
   if (opts.brainDir) {
-    const ontologySlugs = (await engine.executeRaw<{ slug: string }>(
-      `SELECT DISTINCT source_markdown_slug AS slug FROM facts
-        WHERE source_id = $1 AND dimension IS NOT NULL AND expired_at IS NULL AND source_markdown_slug NOT LIKE '%/%'`,
-      [sourceId])).map(row => row.slug);
-    const stateFactSlugs = (await engine.executeRaw<{ slug: string }>(
-      `SELECT DISTINCT p.slug
+    const ontologyAndStateSlugs = (await engine.executeRaw<{ slug: string }>(
+      `SELECT source_markdown_slug AS slug FROM facts
+        WHERE source_id = $1 AND dimension IS NOT NULL AND expired_at IS NULL AND source_markdown_slug NOT LIKE '%/%'
+       UNION
+       SELECT p.slug
          FROM facts f
          JOIN pages p ON p.source_id = f.source_id
           AND (p.slug = f.entity_slug OR p.id = f.source_page_id OR p.id = f.caused_by_event)
@@ -949,7 +948,7 @@ export async function runExtractFacts(
           AND p.deleted_at IS NULL
           AND p.slug NOT LIKE '%/%'`,
       [sourceId])).map(row => row.slug);
-    const holdSlugs = new Set([...legacySlugs, ...ontologySlugs, ...stateFactSlugs]);
+    const holdSlugs = new Set([...legacySlugs, ...ontologyAndStateSlugs]);
     try {
       phantomResult = await runPhantomRedirectPass(
         engine,
