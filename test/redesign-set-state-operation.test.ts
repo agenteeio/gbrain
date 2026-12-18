@@ -1,7 +1,7 @@
 /** P7c slice 1: public-only set_state write boundary, MCP dispatch and real CLI. */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { operations } from '../src/core/operations.ts';
@@ -15,9 +15,18 @@ import { effectiveWriteTrust } from '../src/core/trust/tier.ts';
 import { __resetPrivateVisibilityCacheForTests } from '../src/core/search/private-visibility.ts';
 import { runCli } from './helpers/cli-spawn.ts';
 import { withEnv } from './helpers/with-env.ts';
+import { renderFactsTable, replaceOrInsertFactsFence } from '../src/core/facts-fence.ts';
+import { scanFactsHome } from '../src/core/facts/facts-home.ts';
+import { fenceIntegrityResult } from '../src/commands/doctor/checks/fence-integrity.ts';
+import { computeExtractHealthCheck } from '../src/commands/doctor.ts';
+import { runExtractFacts } from '../src/core/cycle/extract-facts.ts';
+import { serializePageToMarkdown } from '../src/core/markdown.ts';
+import type { PGLiteEngine } from '../src/core/pglite-engine.ts';
 
 const operation = operations.find(candidate => candidate.name === 'set_state')!;
 let engine!: BrainEngine;
+let cliEngine!: PGLiteEngine;
+let verifyEngine!: PGLiteEngine;
 let scratch = '';
 let databasePath = '';
 
@@ -89,6 +98,22 @@ async function fixture(db: BrainEngine, sourceId = 'default'): Promise<Fixture> 
   return { sourceId, entitySlug, entityPageId, archivePageId, causePageId, foreignArchivePageId, foreignSourceId, ordinaryPageId };
 }
 
+async function checkoutRootFor(db: BrainEngine, f: Fixture): Promise<string> {
+  const root = join(scratch, `checkout-${unique()}`);
+  mkdirSync(root, { recursive: true });
+  const relPath = `${f.entitySlug}.md`;
+  const compiledTruth = `Synthetic public entity page.\n\n## Facts\n\n${renderFactsTable([])}`;
+  await db.putPage(f.entitySlug, { type: 'person', title: f.entitySlug, compiled_truth: compiledTruth }, { sourceId: f.sourceId });
+  await db.executeRaw('UPDATE sources SET local_path=$1 WHERE id=$2', [root, f.sourceId]);
+  await db.executeRaw('UPDATE pages SET source_path=$1 WHERE source_id=$2 AND slug=$3', [relPath, f.sourceId, f.entitySlug]);
+  const page = await db.getPage(f.entitySlug, { sourceId: f.sourceId });
+  if (!page) throw new Error('synthetic checkout entity page is unavailable');
+  const file = join(root, relPath);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, serializePageToMarkdown(page, []));
+  return root;
+}
+
 function args(f: Fixture, extra: Record<string, unknown> = {}) {
   return { slug: f.entitySlug, fact: 'Synthetic current state', source_page_id: f.archivePageId, ...extra };
 }
@@ -153,16 +178,20 @@ function toolPayload<T = Record<string, unknown>>(
 }
 
 beforeAll(async () => {
-  scratch = mkdtempSync(join(tmpdir(), 'gbrain-set-state-operation-'));
+  scratch = realpathSync(mkdtempSync(join(tmpdir(), 'gbrain-set-state-operation-')));
   databasePath = join(scratch, 'brain.pglite');
   const { PGLiteEngine } = await import('../src/core/pglite-engine.ts');
   engine = new PGLiteEngine();
+  cliEngine = new PGLiteEngine();
+  verifyEngine = new PGLiteEngine();
   await engine.connect({ database_path: databasePath });
   await engine.initSchema();
 }, 120_000);
 
 afterAll(async () => {
   await engine?.disconnect();
+  await cliEngine?.disconnect();
+  await verifyEngine?.disconnect();
   if (scratch) rmSync(scratch, { recursive: true, force: true });
 }, 60_000);
 
@@ -403,15 +432,35 @@ describe('set_state public-page and source checks', () => {
     expect(await stateCount(engine, f.sourceId, f.entitySlug)).toBe(0);
   });
 
-  test('refuses checkout-backed sources with the later-slice reason', async () => {
+  test('allows checkout-backed sources through dry-run, duplicate, write, and supersession', async () => {
     const sourceId = `state-checkout-${unique()}`;
     const f = await fixture(engine, sourceId);
-    await engine.executeRaw('UPDATE sources SET local_path=$1 WHERE id=$2', ['/tmp/gbrain-state-checkout-source', sourceId]);
-    const before = await stateCount(engine, sourceId, f.entitySlug);
+    const root = join(scratch, `checkout-${unique()}`);
+    mkdirSync(root, { recursive: true });
+    await engine.executeRaw('UPDATE sources SET local_path=$1 WHERE id=$2', [root, sourceId]);
+
+    const dryRun = await dispatch(f, args(f, { fact: 'Synthetic checkout state' }), [], { dryRun: true }) as { dry_run: boolean; action: string };
+    expect(dryRun).toMatchObject({ dry_run: true, action: 'set_state' });
+    expect(await stateCount(engine, sourceId, f.entitySlug)).toBe(0);
+
+    const first = await dispatch(f, args(f, { fact: 'Synthetic checkout state' })) as { id: number; status: string };
+    expect(first.status).toBe('inserted');
+    const duplicate = await dispatch(f, args(f, { fact: 'Synthetic checkout state' })) as { id: number; status: string };
+    expect(duplicate).toMatchObject({ id: first.id, status: 'duplicate' });
+    const replacement = await dispatch(f, args(f, {
+      fact: 'Synthetic checkout replacement', supersedes_fact_id: first.id,
+    })) as { id: number; status: string };
+    expect(replacement).toMatchObject({ status: 'superseded' });
+    expect(await rowsFor(engine, f)).toEqual([
+      expect.objectContaining({ id: first.id, expired_at: expect.any(Date), superseded_by: replacement.id }),
+      expect.objectContaining({ id: replacement.id, expired_at: null, superseded_by: null }),
+    ]);
+
+    const privateArchiveId = await createPage(engine, sourceId, `archive/private-${unique()}`, 'source', { visibility: 'private' });
     const warnings: string[] = [];
-    await expect(dispatch(f, args(f), warnings)).rejects.toMatchObject({ code: 'unavailable' });
-    expect(await stateCount(engine, sourceId, f.entitySlug)).toBe(before);
-    expect(warnings.map(parseRefusal)).toEqual([{ operation: 'set_state', field: 'slug', code: 'checkout_backed_source' }]);
+    await expect(dispatch(f, args(f, { source_page_id: privateArchiveId }), warnings, { remote: false }))
+      .rejects.toMatchObject({ code: 'permission_denied' });
+    expect(warnings.map(parseRefusal)).toEqual([{ operation: 'set_state', field: 'source_page_id', code: 'page_not_public' }]);
   });
 
   test('refuses an archived source without inserting a state fact', async () => {
@@ -423,6 +472,62 @@ describe('set_state public-page and source checks', () => {
     expect(warnings.map(parseRefusal)).toEqual([{ operation: 'set_state', field: 'slug', code: 'page_unavailable' }]);
     expect(await stateCount(engine, f.sourceId, f.entitySlug)).toBe(0);
   });
+});
+
+describe('checkout-backed set_state facts and extract-facts ownership', () => {
+  test('keeps set_state DB-only through the full fence, reconcile, doctor, and wipe paths', async () => {
+    const f = await fixture(engine, `state-pipeline-${unique()}`);
+    const root = await checkoutRootFor(engine, f);
+    const inserted = await engine.insertFact({
+      fact: 'Synthetic checkout-backed state fact', kind: 'state', visibility: 'world',
+      entity_slug: f.entitySlug, source: 'set_state',
+    }, { source_id: f.sourceId });
+    await engine.executeRaw('UPDATE facts SET source_markdown_slug=$1 WHERE id=$2', [f.entitySlug, inserted.id]);
+    const file = join(root, `${f.entitySlug}.md`);
+    const fileBefore = readFileSync(file, 'utf8');
+
+    const extracted = await runExtractFacts(engine, { sourceId: f.sourceId });
+    expect(extracted).toMatchObject({
+      legacyRowsPending: 0, legacyPages: [], unfencedRowsFenced: 0,
+      factsDeleted: 0, factsExpiredForDeletedPages: 0, guardTriggered: false, pagesFailed: 0,
+    });
+    const [active] = await engine.executeRaw<{ row_num: number | null; expired_at: Date | null; source_markdown_slug: string | null }>(
+      'SELECT row_num, expired_at, source_markdown_slug FROM facts WHERE id=$1', [inserted.id]);
+    expect(active).toEqual({ row_num: null, expired_at: null, source_markdown_slug: f.entitySlug });
+    expect(readFileSync(file, 'utf8')).toBe(fileBefore);
+    const readback = await dispatchToolCall(engine, 'recall', { entity: f.entitySlug }, dispatchOptions([], {
+      sourceId: f.sourceId, remote: true, transport: 'stdio',
+    }));
+    expect(readback.content[0]?.text).toContain('Synthetic checkout-backed state fact');
+
+    const home = await scanFactsHome(engine, f.sourceId);
+    expect(home.rows.some(row => row.id === inserted.id)).toBe(false);
+    const integrity = await fenceIntegrityResult(engine, { sourceIds: [f.sourceId], timeoutMs: 20_000 });
+    expect(integrity.status).toBe('ok');
+
+    const standaloneWipe = await engine.deleteFactsForPage(f.entitySlug, f.sourceId,
+      { excludeSourcePrefixes: ['cli:'], preserveExpiredLegacy: true });
+    expect(standaloneWipe.deleted).toBe(0);
+    const inlineWipe = await engine.insertFacts([{
+      fact: 'Synthetic canonical fence row', kind: 'fact', visibility: 'world',
+      entity_slug: f.entitySlug, source: 'fixture:fence', row_num: 1, source_markdown_slug: f.entitySlug,
+    }], { source_id: f.sourceId }, { deleteForPageFirst: {
+      slug: f.entitySlug, excludeSourcePrefixes: ['cli:'], preserveExpiredLegacy: true,
+    } });
+    expect(inlineWipe.deleted).toBe(0);
+    expect(await engine.executeRaw('SELECT id FROM facts WHERE id=$1 AND expired_at IS NULL', [inserted.id])).toHaveLength(1);
+
+    const legacy = await engine.insertFact({
+      fact: 'Synthetic ordinary unfenced legacy fact', kind: 'fact', visibility: 'world',
+      entity_slug: f.entitySlug, source: 'fixture:legacy',
+    }, { source_id: f.sourceId });
+    const dryRun = await runExtractFacts(engine, { sourceId: f.sourceId, dryRun: true });
+    expect(dryRun.legacyRowsPending).toBe(1);
+    expect(dryRun.legacyPages).toEqual([f.entitySlug]);
+    expect(dryRun.guardTriggered).toBe(true);
+    expect(await engine.executeRaw('SELECT id FROM facts WHERE id=$1 AND expired_at IS NULL', [legacy.id])).toHaveLength(1);
+    expect(await engine.executeRaw('SELECT id FROM facts WHERE id=$1 AND expired_at IS NULL', [inserted.id])).toHaveLength(1);
+  }, 120_000);
 });
 
 describe('set_state supersession, date, and dry-run checks', () => {
@@ -566,13 +671,18 @@ describe('set_state real CLI acceptance', () => {
       expect(readback.exitCode).toBe(0);
       expect(JSON.parse(readback.stdout).facts.map((row: { fact: string }) => row.fact)).toContain('Synthetic CLI changed state');
 
+      const checkoutWrite = await cli(commandFor(checkoutFixture.entitySlug, 'Synthetic CLI checkout state', checkoutFixture.archivePageId), checkoutSourceId);
+      expect(checkoutWrite.exitCode).toBe(0);
+      const checkoutRead = await cli(['recall', '--entity', checkoutFixture.entitySlug, '--json'], checkoutSourceId);
+      expect(checkoutRead.exitCode).toBe(0);
+      expect(JSON.parse(checkoutRead.stdout).facts.map((row: { fact: string }) => row.fact)).toContain('Synthetic CLI checkout state');
+
       const refusalCases: Array<{ argv: string[]; sourceId?: string; sourcePageId?: number; slug?: string; field: string; code: string }> = [
         { argv: commandFor(f.entitySlug, 'Synthetic missing source'), field: 'source_page_id', code: 'missing_required' },
         { argv: commandFor(f.entitySlug, 'Synthetic missing reason', 2_147_483_647), field: 'source_page_id', code: 'page_unavailable' },
         { argv: commandFor(f.entitySlug, 'Synthetic missing supersede', f.archivePageId, ['--supersedes-fact-id', '2147483647']), field: 'supersedes_fact_id', code: 'supersede_unavailable' },
         { argv: commandFor(privateSlug, 'Synthetic private entity', f.archivePageId), field: 'slug', code: 'page_not_public' },
         { argv: commandFor(f.entitySlug, 'Synthetic cross-source reason', f.foreignArchivePageId), field: 'source_page_id', code: 'cross_source_refused' },
-        { argv: commandFor(checkoutFixture.entitySlug, 'Synthetic checkout source', checkoutFixture.archivePageId), sourceId: checkoutSourceId, field: 'slug', code: 'checkout_backed_source' },
       ];
       for (const item of refusalCases) {
         const slug = item.slug ?? (item.sourceId ? checkoutFixture.entitySlug : f.entitySlug);
@@ -591,5 +701,82 @@ describe('set_state real CLI acceptance', () => {
     } finally {
       rmSync(cliHome, { recursive: true, force: true });
     }
+  }, 300_000);
+
+  test('prebound unmanaged checkout reconciles on-disk facts and retains set_state through CLI extract-facts', async () => {
+    const cliHome = join(scratch, `content-root-home-${unique()}`);
+    const contentRoot = join(scratch, `content-root-${unique()}`);
+    mkdirSync(cliHome, { recursive: true });
+    mkdirSync(contentRoot, { recursive: true });
+    const entitySlug = `people/checkout-state-${unique()}`;
+    const archiveSlug = `archive/checkout-state-${unique()}`;
+    // This prebound, unmanaged checkout deliberately skips managed activation; init preserves its content root.
+    const cliDatabasePath = join(cliHome, '.gbrain', 'brain.pglite');
+    await cliEngine.connect({ database_path: cliDatabasePath });
+    await cliEngine.initSchema();
+    await cliEngine.executeRaw('UPDATE sources SET local_path=$1 WHERE id=$2', [contentRoot, 'default']);
+    const fenceRow = { rowNum: 1, claim: 'Synthetic on-disk fence fact', kind: 'fact' as const, confidence: 1,
+      visibility: 'world' as const, notability: 'medium' as const, source: 'fixture:fence', active: true };
+    const entityPage = await cliEngine.putPage(entitySlug, {
+      type: 'person', title: entitySlug,
+      compiled_truth: replaceOrInsertFactsFence('Synthetic checkout entity.', renderFactsTable([fenceRow])),
+    }, { sourceId: 'default' });
+    const archivePage = await cliEngine.putPage(archiveSlug, {
+      type: 'source', title: archiveSlug, compiled_truth: 'Synthetic public archive.',
+    }, { sourceId: 'default' });
+    await cliEngine.executeRaw('UPDATE pages SET source_path=$1 WHERE id=$2', [`${entitySlug}.md`, entityPage.id]);
+    await cliEngine.executeRaw('UPDATE pages SET source_path=$1 WHERE id=$2', [`${archiveSlug}.md`, archivePage.id]);
+    for (const slug of [entitySlug, archiveSlug]) {
+      const snapshot = await cliEngine.readPageSnapshot(slug, { sourceId: 'default' });
+      if (!snapshot) throw new Error(`synthetic checkout page is unavailable: ${slug}`);
+      const file = join(contentRoot, `${slug}.md`);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, serializePageToMarkdown(snapshot.page, snapshot.tags));
+    }
+    await cliEngine.disconnect();
+
+    const env = { GBRAIN_NO_BANNER: '1', GBRAIN_BACKUP_CHECK: '0' };
+    const run = (argv: string[]) => runCli(argv, { home: cliHome, env, timeoutMs: 180_000 });
+
+    const initialized = await run(['init', '--pglite', '--no-embedding', '--non-interactive', '--content-root', contentRoot, '--json']);
+    expect(initialized.exitCode, initialized.stderr).toBe(0);
+
+    await cliEngine.connect({ database_path: cliDatabasePath });
+    const [source] = await cliEngine.executeRaw<{ local_path: string | null }>('SELECT local_path FROM sources WHERE id=$1', ['default']);
+    expect(source?.local_path).toBe(contentRoot);
+    const [archive] = await cliEngine.executeRaw<{ id: number }>('SELECT id::int AS id FROM pages WHERE source_id=$1 AND slug=$2', ['default', archiveSlug]);
+    expect(archive).toBeDefined();
+    await cliEngine.disconnect();
+    expect(readFileSync(join(contentRoot, `${entitySlug}.md`), 'utf8')).toContain('Synthetic on-disk fence fact');
+
+    const write = await run(['set-state', entitySlug, 'Synthetic content-root state', '--source-page-id', String(archive!.id), '--json']);
+    expect(write.exitCode).toBe(0);
+    const before = await run(['recall', '--entity', entitySlug, '--json']);
+    expect(before.exitCode).toBe(0);
+    expect(JSON.parse(before.stdout).facts.map((row: { fact: string }) => row.fact)).toContain('Synthetic content-root state');
+
+    const extracted = await run(['dream', '--phase', 'extract_facts', '--source', 'default', '--json']);
+    expect(extracted.exitCode).toBe(0);
+    const report = JSON.parse(extracted.stdout) as { phases?: Array<{ phase: string; status: string; summary: string; details?: {
+      legacyRowsPending?: number; legacyPages?: string[]; factsInserted?: number; warnings?: string[];
+    } }> };
+    const extractFacts = report.phases?.find(phase => phase.phase === 'extract_facts');
+    expect(extractFacts).toMatchObject({ status: 'warn', details: { legacyRowsPending: 0, legacyPages: [], factsInserted: 1 } });
+    expect(extractFacts?.details?.warnings?.join('\n')).toContain('embedding gateway unavailable');
+    expect(extractFacts?.summary).not.toContain('skipped');
+    const after = await run(['recall', '--entity', entitySlug, '--json']);
+    expect(after.exitCode).toBe(0);
+    expect(JSON.parse(after.stdout).facts.map((row: { fact: string }) => row.fact)).toContain('Synthetic content-root state');
+    await verifyEngine.connect({ database_path: cliDatabasePath });
+    const active = await verifyEngine.executeRaw<{ row_num: number | null; expired_at: Date | null }>(
+      "SELECT row_num, expired_at FROM facts WHERE source_id='default' AND entity_slug=$1 AND source='set_state' AND expired_at IS NULL", [entitySlug]);
+    expect(active).toHaveLength(1);
+    expect(active[0]).toEqual({ row_num: null, expired_at: null });
+    const reconciledFence = await verifyEngine.executeRaw<{ fact: string; row_num: number; source: string }>(
+      'SELECT fact, row_num, source FROM facts WHERE source_id=$1 AND source_markdown_slug=$2 AND row_num IS NOT NULL ORDER BY row_num',
+      ['default', entitySlug]);
+    expect(reconciledFence).toEqual([{ fact: 'Synthetic on-disk fence fact', row_num: 1, source: 'fixture:fence' }]);
+    expect((await computeExtractHealthCheck(verifyEngine)).status).toBe('ok');
+    await verifyEngine.disconnect();
   }, 300_000);
 });

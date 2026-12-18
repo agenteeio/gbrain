@@ -2427,7 +2427,7 @@ export interface BrainEngine {
    * fence-owned — a destructive wipe-and-reinsert pass would delete them and
    * never recreate them (the page has no `## Facts` fence). Omitted ⇒ legacy
    * behavior (delete every fact on the page coordinate). NULL/empty `source`
-   * rows are always deletable (fence default).
+   * rows are always deletable (fence default). `set_state` rows are preserved as database-only state facts.
    *
    * #2646: `preserveExpiredLegacy` protects soft-expired legacy rows
    * (`row_num IS NULL AND expired_at IS NOT NULL`) — the record left by

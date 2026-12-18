@@ -218,10 +218,9 @@ export async function checkSetStateFactEntry(
     if (exec.capabilities.transactionAdvisoryLocks) {
       (await exec.run(sqlFragment`SELECT pg_advisory_xact_lock(hashtextextended(${sourceId} || ':' || ${params.slug}, 0))`)).rows;
     }
-    const [source] = (await exec.run(sqlFragment`SELECT local_path, archived FROM sources WHERE id = ${sourceId} FOR SHARE`)).rows as Array<{ local_path: string | null; archived: boolean | null }>;
+    const [source] = (await exec.run(sqlFragment`SELECT archived FROM sources WHERE id = ${sourceId} FOR SHARE`)).rows as Array<{ archived: boolean | null }>;
     if (!source) return { hold: hold('page_unavailable', 'slug') };
     if (source.archived !== false) return { hold: hold('page_unavailable', 'slug') };
-    if (source.local_path !== null) return { hold: hold('checkout_backed_source', 'slug') };
 
     const target = await pageBySlug(exec, params.slug, sourceId);
     if (!target || target.deleted_at != null) return { hold: hold('page_unavailable', 'slug') };

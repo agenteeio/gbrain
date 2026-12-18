@@ -52,7 +52,6 @@ export type SetStateFactEntryHold = {
     | 'page_not_readable'
     | 'cross_source_refused'
     | 'archive_page_invalid'
-    | 'checkout_backed_source'
     | 'revision_conflict'
     | 'supersede_unavailable'
     | 'write_gate_blocked';

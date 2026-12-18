@@ -14,6 +14,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { relative, sep } from 'node:path';
 import type { BrainEngine } from '../core/engine.ts';
+import { fenceOwnedSourcePredicate } from '../core/facts/fence-ownership.ts';
 import { setCliExitVerdict } from '../core/cli-force-exit.ts';
 import { OperationError } from '../core/ops/contract.ts';
 import { cliRenderContext, toAgentError } from '../core/agent-output.ts';
@@ -382,7 +383,8 @@ async function countRowsWithoutFile(tx: BrainEngine, sourceId: string, noFile: {
 async function countSourceRows(tx: BrainEngine, census: GitGapCensus): Promise<void> {
   const sourceId = census.source_id;
   const rows = census.rows_without_git_home;
-  const [unfenced] = await tx.executeRaw<{ n: number }>('SELECT count(*)::int AS n FROM facts WHERE source_id=$1 AND row_num IS NULL AND expired_at IS NULL', [sourceId]);
+  const [unfenced] = await tx.executeRaw<{ n: number }>(`SELECT count(*)::int AS n FROM facts f
+    WHERE f.source_id=$1 AND f.row_num IS NULL AND f.expired_at IS NULL AND ${fenceOwnedSourcePredicate('f')}`, [sourceId]);
   rows.facts_unfenced = Number(unfenced?.n ?? 0);
   const [missing] = await tx.executeRaw<{ n: number }>(`SELECT count(*)::int AS n FROM facts f WHERE f.source_id=$1 AND f.row_num IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.source_id=f.source_id AND p.slug=f.source_markdown_slug AND p.deleted_at IS NULL)`, [sourceId]);

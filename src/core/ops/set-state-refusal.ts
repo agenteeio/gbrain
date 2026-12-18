@@ -11,7 +11,7 @@ export type SetStateField =
 export type SetStateRefusalCode =
   | 'missing_required' | 'missing_flag_value' | 'invalid_params' | 'invalid_page_id' | 'invalid_date'
   | 'target_unavailable' | 'page_unavailable' | 'page_not_public' | 'page_not_readable'
-  | 'cross_source_refused' | 'archive_page_invalid' | 'checkout_backed_source'
+  | 'cross_source_refused' | 'archive_page_invalid'
   | 'revision_conflict' | 'supersede_unavailable' | 'writer_unavailable' | 'write_failed'
   | 'write_fence_refused';
 
@@ -75,11 +75,6 @@ const REFUSALS: Record<SetStateRefusalCode, { error: RegistryCode; message: stri
     error: 'invalid_params',
     message: 'source_page_id must identify an archive page of type source.',
     suggestion: 'Pass a readable archive page id from the entity page’s source.',
-  },
-  checkout_backed_source: {
-    error: 'unavailable',
-    message: 'State-fact writes refuse checkout-backed sources; fence integration is a later slice.',
-    suggestion: 'Use an unmanaged database-only source for this operation.',
   },
   revision_conflict: {
     error: 'revision_conflict',

@@ -15,6 +15,8 @@
  * and have no row on any page's Facts table. Fencing one rewrote its
  * provenance to the page and handed it to the fence reconciler, which retired
  * it on the next page write that did not list it.
+ * `set_state` facts are explicit DB-only state rows and are never candidates
+ * for adoption into a page fence.
  *
  * Eligibility (`planUnfencedFacts`): the row names an `entity_slug`, its page
  * is live in the row's source, and either the brain is managed (the
@@ -85,6 +87,7 @@ import { commitFactFenceFile, gitPathState } from './fence-write.ts';
 import { isOwnedClone } from '../url-clone.ts';
 import { parseSourceConfig } from '../sources-load.ts';
 import { isSourceDbOnlySlug } from '../persistence/source-storage.ts';
+import { fenceOwnedSourcePredicate } from './fence-ownership.ts';
 
 export interface UnfencedFactRow {
   id: string;
@@ -307,7 +310,8 @@ export async function planUnfencedFacts(engine: BrainEngine, opts: { sourceId?: 
             EXISTS (SELECT 1 FROM pages p WHERE p.source_id = f.source_id
               AND p.slug = f.entity_slug AND p.deleted_at IS NULL) AS page_exists
        FROM facts f
-      WHERE row_num IS NULL AND expired_at IS NULL AND dimension IS NULL
+      WHERE f.row_num IS NULL AND f.expired_at IS NULL AND f.dimension IS NULL
+        AND ${fenceOwnedSourcePredicate('f')}
         ${opts.sourceId !== undefined ? 'AND source_id = $1' : ''}
       ORDER BY source_id, entity_slug, id`,
     opts.sourceId !== undefined ? [opts.sourceId] : [],
@@ -691,8 +695,8 @@ async function fenceFilePage(engine: BrainEngine, sourceId: string, entitySlug: 
       // differs from its fence row).
       for (const a of fence.assignments) {
         await tx.executeRaw(
-          `UPDATE facts SET row_num = $1, source_markdown_slug = $2, fact = $5
-            WHERE id = $3 AND source_id = $4 AND row_num IS NULL`,
+          `UPDATE facts f SET row_num = $1, source_markdown_slug = $2, fact = $5
+            WHERE f.id = $3 AND f.source_id = $4 AND f.row_num IS NULL AND ${fenceOwnedSourcePredicate('f')}`,
           [a.row_num, entitySlug, a.id, sourceId, a.fact],
         );
       }

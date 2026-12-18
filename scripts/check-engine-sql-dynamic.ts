@@ -49,6 +49,7 @@ const CONSTANT_ALLOWLIST: Record<string, string> = {
   PAGE_SORT_SQL: 'src/core/types.ts: ORDER BY text keyed by the PageFilters sort union (whitelisted enum)',
   TEMPORAL_LINK_SELECT_SQL: 'src/core/link-validity.ts: constant select list over the lr_t relationship-state join',
   RELEASE_STAGED_CTE: 'src/core/persistence/limits.ts: constant CTE releasing upload reservations of a preceding gone CTE (no input)',
+  FENCE_OWNED_SOURCE_PREDICATE: 'src/core/facts/fence-ownership.ts: constant exclusion for database-only set_state rows',
 };
 
 const VETTED_BUILDERS: Record<string, string> = {

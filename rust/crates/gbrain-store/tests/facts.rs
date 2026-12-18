@@ -302,6 +302,48 @@ fn delete_for_page_first_replaces_a_page_and_spares_excluded_sources() {
 }
 
 #[test]
+fn delete_for_page_preserves_set_state_without_prefix_exclusions() {
+    let b = brain("facts-replace-set-state");
+    let seeded = batch(
+        &b,
+        json!([
+            { "fact": "state", "source": "set_state", "entity_slug": "people/a", "source_markdown_slug": "people/a" },
+            { "fact": "old fence", "source": "extract", "entity_slug": "people/a", "source_markdown_slug": "people/a", "row_num": 1 },
+            { "fact": "other page", "source": "extract", "source_markdown_slug": "people/b", "row_num": 1 },
+        ]),
+    );
+    let state_id = seeded["ids"][0].as_u64().unwrap();
+
+    let replaced = b
+        .insert_facts(&args::<InsertFactsArgs>(json!({
+            "rows": [{ "fact": "replacement", "source": "extract", "entity_slug": "people/a", "source_markdown_slug": "people/a", "row_num": 1 }],
+            "sourceId": "default",
+            "deleteForPageFirst": { "slug": "people/a" },
+        })))
+        .unwrap();
+    assert_eq!(replaced["deleted"], 1);
+
+    let deleted = b
+        .delete_facts_for_page(&args::<PageDeleteArgs>(
+            json!({ "slug": "people/a", "sourceId": "default" }),
+        ))
+        .unwrap();
+    assert_eq!(deleted, 1);
+
+    let rows = b
+        .list_facts_since(&args::<FactQuery>(json!({
+            "sourceId": "default", "since": iso(T0 - DAY), "activeOnly": false, "limit": 50,
+        })))
+        .unwrap();
+    let page_a = by_entity(&b, "people/a", json!({}));
+    assert_eq!(page_a.len(), 1);
+    assert_eq!(page_a[0]["id"], state_id);
+    assert_eq!(page_a[0]["fact"], "state");
+    assert_eq!(page_a[0]["source"], "set_state");
+    assert!(rows.iter().any(|row| row["fact"] == "other page"));
+}
+
+#[test]
 fn an_ontology_stint_another_row_holds_is_a_unique_violation() {
     let b = brain("facts-stint");
     let row = json!({ "fact": "Carol is CEO", "source": "s", "entity_slug": "people/carol",

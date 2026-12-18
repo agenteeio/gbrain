@@ -553,6 +553,87 @@ I believe shipping fast is a moral imperative.
 // ─── runExtractFacts integration ───────────────────────────────────
 
 describe('runExtractFacts — phantom-redirect integration', () => {
+  test('ontology observations keep their bare provenance page out of phantom redirects', async () => {
+    await withTempDirs(async ({ brainDir }) => {
+      await putPage('people/alice-example', '# alice-example\n', { type: 'person' });
+      writeMd(brainDir, 'people/alice-example', '# alice-example\n');
+      await putPage('alice', STUB_BODY, { type: 'person' });
+      writeMd(brainDir, 'alice', STUB_BODY);
+      await engine.executeRaw(
+        `INSERT INTO facts (source_id, entity_slug, fact, source, source_markdown_slug, dimension, value, value_hash)
+         VALUES ('default', 'people/alice-example', 'location: Lisbon', 'manual', 'alice', 'location', 'Lisbon', md5('Lisbon'))`,
+      );
+      await engine.executeRaw(`UPDATE sources SET local_path = $1 WHERE id = 'default'`, [brainDir]);
+
+      try {
+        const result = await runExtractFacts(engine, { sourceId: 'default', brainDir });
+        expect(result.phantomsRedirected).toBe(0);
+        expect(result.phantomsScanned).toBe(0);
+        expect(result.phantomsHeldLegacyRows).toBe(1);
+        expect(await engine.getPage('alice', { sourceId: 'default' })).not.toBeNull();
+        expect(mdExists(brainDir, 'alice')).toBe(true);
+        expect(await engine.executeRaw(
+          `SELECT source_markdown_slug, dimension, expired_at FROM facts WHERE source_id = 'default' AND dimension = 'location'`,
+        )).toEqual([{ source_markdown_slug: 'alice', dimension: 'location', expired_at: null }]);
+      } finally {
+        await engine.executeRaw(`UPDATE sources SET local_path = NULL WHERE id = 'default'`);
+      }
+    });
+  });
+
+  test('active set_state facts keep their bare subject and referenced pages out of phantom redirects', async () => {
+    await withTempDirs(async ({ brainDir }) => {
+      const barePages = [
+        { slug: 'alice', canonical: 'people/alice-example', type: 'person' },
+        { slug: 'archive', canonical: 'sources/archive-example', type: 'source' },
+        { slug: 'decision', canonical: 'events/decision-example', type: 'event' },
+      ] as const;
+      for (const page of barePages) {
+        const title = page.canonical.split('/').pop()!;
+        await putPage(page.canonical, `# ${title}\n`, { type: page.type });
+        writeMd(brainDir, page.canonical, `# ${title}\n`);
+        await putPage(page.slug, `# ${page.slug}\n`, { type: page.type });
+        writeMd(brainDir, page.slug, `# ${page.slug}\n`);
+      }
+
+      const [archive] = await engine.executeRaw<{ id: number }>(
+        `SELECT id::int AS id FROM pages WHERE source_id = 'default' AND slug = 'archive'`,
+      );
+      const [decision] = await engine.executeRaw<{ id: number }>(
+        `SELECT id::int AS id FROM pages WHERE source_id = 'default' AND slug = 'decision'`,
+      );
+      if (!archive || !decision) throw new Error('set_state reference fixture pages are missing');
+      await engine.executeRaw(
+        `INSERT INTO facts (source_id, entity_slug, fact, kind, visibility, valid_from, source, source_page_id, caused_by_event)
+         VALUES ('default', 'alice', 'Current state', 'state', 'world', '2026-01-01'::date, 'set_state', $1, $2)`,
+        [archive.id, decision.id],
+      );
+      await engine.executeRaw(`UPDATE sources SET local_path = $1 WHERE id = 'default'`, [brainDir]);
+
+      try {
+        const result = await runExtractFacts(engine, { sourceId: 'default', brainDir });
+        expect(result.phantomsRedirected).toBe(0);
+        expect(result.phantomsScanned).toBe(0);
+        expect(result.phantomsHeldLegacyRows).toBe(3);
+        for (const page of barePages) {
+          const stored = await engine.getPage(page.slug, { sourceId: 'default' });
+          expect(stored).not.toBeNull();
+          expect(mdExists(brainDir, page.slug)).toBe(true);
+          // The per-page gate must reject the fact's subject, its source
+          // archive, and its cause page as redirectable stubs.
+          expect(await tryRedirectPhantom(engine, stored!, 'default', brainDir, false)).toEqual({ outcome: 'not_phantom' });
+        }
+        const [fact] = await engine.executeRaw<{ entity_slug: string; source_page_id: number; caused_by_event: number; expired_at: Date | null; superseded_by: number | null }>(
+          `SELECT entity_slug, source_page_id::int AS source_page_id, caused_by_event::int AS caused_by_event, expired_at, superseded_by::int AS superseded_by
+             FROM facts WHERE source_id = 'default' AND source = 'set_state'`,
+        );
+        expect(fact).toMatchObject({ entity_slug: 'alice', source_page_id: archive.id, caused_by_event: decision.id, expired_at: null, superseded_by: null });
+      } finally {
+        await engine.executeRaw(`UPDATE sources SET local_path = NULL WHERE id = 'default'`);
+      }
+    });
+  });
+
   test('phantom in slugs, canonical NOT in slugs (A1 — codex incremental-mode fix)', async () => {
     await withTempDirs(async ({ brainDir }) => {
       await putPage('people/alice-example', '# alice-example\n', { type: 'person' });
@@ -825,6 +906,27 @@ describe('tryRedirectPhantom — fence placement above the timeline sentinel (#4
 });
 
 describe('tryRedirectPhantom — content outside compiled_truth is residue', () => {
+  test('a database timeline row makes an otherwise empty stub non-phantom', async () => {
+    await withTempDirs(async ({ brainDir }) => {
+      await putPage('people/alice-example', '# Alice Example\n\nCanonical person page.\n', { type: 'person' });
+      await putPage('alice', STUB_BODY, { type: 'person' });
+      writeMd(brainDir, 'alice', STUB_BODY);
+      const phantom = await engine.getPage('alice', { sourceId: 'default' });
+      await engine.executeRaw(
+        `INSERT INTO timeline_entries (page_id, date, summary) VALUES ($1, '2026-03-01', 'TIMELINE-ROW-MARKER')`,
+        [phantom!.id],
+      );
+
+      const result = await tryRedirectPhantom(engine, phantom!, 'default', brainDir, false);
+
+      expect(result.outcome).toBe('not_phantom');
+      expect(await engine.getPage('alice', { sourceId: 'default' })).not.toBeNull();
+      expect(mdExists(brainDir, 'alice')).toBe(true);
+      expect(await engine.executeRaw('SELECT summary FROM timeline_entries WHERE page_id=$1', [phantom!.id]))
+        .toEqual([{ summary: 'TIMELINE-ROW-MARKER' }]);
+    });
+  });
+
   test('a page whose content lives in the timeline is not a phantom and survives', async () => {
     await withTempDirs(async ({ brainDir }) => {
       await putPage('people/alice-example', '# Alice Example\n\nCanonical person page.\n', { type: 'person' });
