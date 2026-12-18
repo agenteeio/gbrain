@@ -9,7 +9,10 @@
  * attempt. Every read was unscoped on master (EO4 inventory):
  * `LegacyUnscopedRead`.
  */
-import type { AddEventEntryParams, AddEventEntryResult, BrainEngine, TimelineBatchInput } from '../engine.ts';
+import type {
+  AddEventEntryHold, AddEventEntryLiveRequirements, AddEventEntryParams, AddEventEntryResult, AddEventEntryStoredRow,
+  AddEventEntryWriteReceipt, BrainEngine, TimelineBatchInput,
+} from '../engine.ts';
 import type {
   PageReadScope, TimelineProvenanceScope,
   TimelineEntry, TimelineInput, TimelineOpts,
@@ -22,6 +25,7 @@ import { callerAccessAllowedSql, privatePagesFilterForCaller, privateTimelineEve
 import { PageMissingError } from '../engine-errors.ts';
 import type { SqlExecutor } from './executor.ts';
 import type { LegacyUnscopedRead } from './brands.ts';
+import { withEngineScope } from '../engine-scope.ts';
 import { pageEligibleSql, projectionEligibleSql } from '../eligibility/sql.ts';
 import { sqlFragment, trustedSql, type SqlFragment } from './fragment.ts';
 import { isCalendarDate } from '../link-validity.ts';
@@ -30,6 +34,11 @@ import { validQualifiedRuleId } from '../access/folder-rules.ts';
 import { ownerOnlyForm, ownerOnlyPageSql } from '../access/owner-only.ts';
 import { schemaVersionSeen } from '../migrate-pending.ts';
 import { folderRestricted, isPrivacyDerivationPrivate, isPrivacyPrivatePage, privacyPartSql } from '../search/private-visibility.ts';
+import { assessTimelineForGate, writeGateRejectedError } from '../write-gate.ts';
+import { derivedGateConfig, derivedGateInput } from '../trust/derived-gate.ts';
+import { recordWriteGateReceipt } from '../write-gate-store.ts';
+import type { WriteGateAssessment } from '../write-gate.ts';
+import type { WriteTrust } from '../trust/tier.ts';
 
 export async function addTimelineEntry(
   exec: SqlExecutor,
@@ -81,6 +90,12 @@ interface AddEventPage {
   frontmatter: unknown;
   page_readers: string[] | null;
   folder_rule_ids: string[] | null;
+  knowledge_revision?: string | null;
+}
+
+interface AddEventSourceRecord {
+  id: string;
+  archived: boolean | null;
 }
 
 interface AddEventPageStatus extends AddEventPage {
@@ -94,18 +109,21 @@ interface AddEventPageStatus extends AddEventPage {
 
 interface TimelineDedupRow {
   id: number;
+  source: string | null;
   source_page_id: number | null;
   event_page_id: number | null;
+  caused_by_event: number | null;
 }
 
-const addEventPageColumns = sqlFragment`p.id, p.slug, p.source_id, p.deleted_at, p.type, p.frontmatter,
+const addEventPageColumns = sqlFragment`p.id, p.slug, p.source_id, p.deleted_at, p.type, p.frontmatter, p.knowledge_revision,
   p.page_readers, p.folder_rule_ids`;
 
-async function addEventTargetPage(exec: SqlExecutor, slug: string, sourceId: string): Promise<AddEventPage | null> {
+async function addEventTargetPage(exec: SqlExecutor, slug: string, sourceId: string, lock: 'share' | 'update' = 'share'): Promise<AddEventPage | null> {
+  const lockClause = lock === 'update' ? trustedSql('FOR UPDATE') : trustedSql('FOR SHARE');
   const [row] = (await exec.run(sqlFragment`
     SELECT ${addEventPageColumns} FROM pages p
     WHERE p.slug = ${slug} AND p.source_id = ${sourceId}
-    FOR SHARE`)).rows;
+    ${lockClause}`)).rows;
   return row as unknown as AddEventPage | undefined ?? null;
 }
 
@@ -115,6 +133,13 @@ async function addEventInputPage(exec: SqlExecutor, id: number): Promise<AddEven
     WHERE p.id = ${id}
     FOR SHARE`)).rows;
   return row as unknown as AddEventPage | undefined ?? null;
+}
+
+async function addEventSourceRecords(exec: SqlExecutor, sourceIds: readonly string[]): Promise<Map<string, AddEventSourceRecord>> {
+  const rows = (await exec.run(sqlFragment`
+    SELECT id, archived FROM sources WHERE id = ANY(${[...new Set(sourceIds)].sort()}::text[])
+    ORDER BY id FOR SHARE`)).rows as unknown as AddEventSourceRecord[];
+  return new Map(rows.map(row => [row.id, row]));
 }
 
 async function addEventPageStatuses(exec: SqlExecutor, engine: BrainEngine, ids: number[]): Promise<Map<number, AddEventPageStatus>> {
@@ -150,8 +175,8 @@ async function validateEventPagePrivacy(
   engine: BrainEngine,
   statuses: Map<number, AddEventPageStatus>,
   target: AddEventPage,
-  inputs: Array<{ page: AddEventPage; field: 'source_page_id' | 'event_page_id' }>,
-): Promise<AddEventEntryResult | null> {
+  inputs: Array<{ page: AddEventPage; field: 'source_page_id' | 'event_page_id' | 'cause_page_id' }>,
+): Promise<AddEventEntryHold | null> {
   const all = [target, ...inputs.map(input => input.page)];
   const unique = [...new Map(all.map(page => [page.id, page])).values()];
   const restrictedFolder = new Set<number>();
@@ -215,15 +240,24 @@ function sameNullableStrings(left: string[] | null, right: string[] | null): boo
 
 async function timelineDedupRow(exec: SqlExecutor, pageId: number, date: string, summary: string, source: string): Promise<TimelineDedupRow | null> {
   const [row] = (await exec.run(sqlFragment`
-    SELECT id, source_page_id, event_page_id FROM timeline_entries
+    SELECT id, source, source_page_id, event_page_id, caused_by_event FROM timeline_entries
     WHERE page_id = ${pageId} AND date = ${date}::date AND md5(summary) = md5(${summary}) AND source = ${source}
     ORDER BY id LIMIT 1`)).rows;
   return row as unknown as TimelineDedupRow | undefined ?? null;
 }
 
+/** Live add_event treats one target/date/summary as one action, even if a replay changes its reason slug. */
+async function timelineLiveReplayRow(exec: SqlExecutor, pageId: number, date: string, summary: string): Promise<TimelineDedupRow | null> {
+  const [row] = (await exec.run(sqlFragment`
+    SELECT id, source, source_page_id, event_page_id, caused_by_event FROM timeline_entries
+    WHERE page_id = ${pageId} AND date = ${date}::date AND md5(summary) = md5(${summary})
+    ORDER BY id LIMIT 1 FOR SHARE`)).rows;
+  return row as unknown as TimelineDedupRow | undefined ?? null;
+}
+
 async function timelineEventDateRow(exec: SqlExecutor, eventPageId: number, date: string): Promise<TimelineDedupRow | null> {
   const [row] = (await exec.run(sqlFragment`
-    SELECT id, source_page_id, event_page_id FROM timeline_entries
+    SELECT id, source_page_id, event_page_id, caused_by_event FROM timeline_entries
     WHERE event_page_id = ${eventPageId} AND date = ${date}::date
     ORDER BY id LIMIT 1`)).rows;
   return row as unknown as TimelineDedupRow | undefined ?? null;
@@ -233,12 +267,290 @@ function eventDateTaken(): AddEventEntryResult {
   return { code: 'event_date_taken', field: 'event_page_id', reason: 'That event already has a timeline row on this date.' };
 }
 
-function existingRowDiffers(field: 'source_page_id' | 'event_page_id'): AddEventEntryResult {
-  return { code: 'existing_row_differs', field, reason: 'The existing deduplication row stores different source or event page pointers.' };
+function existingRowDiffers(field: 'source_page_id' | 'event_page_id' | 'cause_page_id'): AddEventEntryResult {
+  return { code: 'existing_row_differs', field, reason: 'The existing deduplication row stores different reason or cause page pointers.' };
 }
 
 function matchingPointers(row: TimelineDedupRow, sourcePageId: number, eventPageId: number | null): boolean {
   return Number(row.source_page_id) === sourcePageId && (row.event_page_id == null ? null : Number(row.event_page_id)) === eventPageId;
+}
+
+interface AddEventEntrySqlLiveOptions {
+  requirements?: AddEventEntryLiveRequirements;
+}
+
+interface ResolvedLiveEvent {
+  target: AddEventPage;
+  sourcePage: AddEventPage;
+  causePage: AddEventPage | null;
+  targetSourceId: string;
+  date: string;
+  summary: string;
+  detail: string;
+  source: string;
+  causePageId: number | null;
+}
+
+interface LiveEventReadback extends AddEventEntryStoredRow {
+  write_request_id: string | null;
+  write_principal_kind: string | null;
+  write_principal_id: string | null;
+  trust_tier: string | null;
+  write_origin: unknown;
+}
+
+function invalidLiveRequirements(requirements: AddEventEntryLiveRequirements | undefined, targetSourceId: string): AddEventEntryHold | null {
+  const scope = requirements?.readScope;
+  if (!requirements || requirements.targetSourceId !== targetSourceId
+    || requirements.authorizedWriteSourceId !== targetSourceId
+    || !requirements.archiveSourceId || requirements.archiveSourceId === targetSourceId
+    || typeof requirements.expectedRevision !== 'string' || requirements.expectedRevision.length === 0
+    || !scope || scope.enforceCallerPageAccess !== true || scope.provenanceUnscoped === true) {
+    return { code: 'live_requirements_invalid', field: 'requirements', reason: 'Live event writes require a resolved target write grant, archive source, current revision, and scoped caller access.' };
+  }
+  return null;
+}
+
+function livePointerScopeAllows(scope: AddEventEntryLiveRequirements['readScope'], sourceId: string): boolean {
+  if (scope.provenanceUnscoped === true) return false;
+  const allowed = scope.provenanceSourceIds !== undefined ? scope.provenanceSourceIds
+    : scope.provenanceSourceId !== undefined ? [scope.provenanceSourceId]
+      : scope.sourceIds !== undefined ? scope.sourceIds
+        : scope.sourceId !== undefined ? [scope.sourceId] : null;
+  return Array.isArray(allowed) && allowed.includes(sourceId);
+}
+
+function liveTargetScopeAllows(scope: AddEventEntryLiveRequirements['readScope'], sourceId: string): boolean {
+  if (scope.sourceIds && scope.sourceIds.length > 0) return scope.sourceIds.includes(sourceId);
+  return scope.sourceId === sourceId;
+}
+
+async function resolveLiveEvent(
+  exec: SqlExecutor,
+  engine: BrainEngine,
+  params: AddEventEntryParams,
+  requirements: AddEventEntryLiveRequirements | undefined,
+): Promise<ResolvedLiveEvent | AddEventEntryHold> {
+  const targetSourceId = params.source_id ?? 'default';
+  const requirementsHold = invalidLiveRequirements(requirements, targetSourceId);
+  if (requirementsHold) return requirementsHold;
+  const req = requirements!;
+  if (params.event_page_id != null) {
+    return { code: 'live_requirements_invalid', field: 'requirements', reason: 'The live event path does not accept Chronicle event pages.' };
+  }
+
+  let sources: Map<string, AddEventSourceRecord>;
+  try { sources = await addEventSourceRecords(exec, [targetSourceId, req.archiveSourceId]); }
+  catch { return { code: 'private_source_refused', field: 'folder_rule_ids', reason: 'Active source policy could not be verified.' }; }
+  const targetSource = sources.get(targetSourceId);
+  const archiveSource = sources.get(req.archiveSourceId);
+  if (!targetSource || targetSource.archived !== false) {
+    return { code: 'live_requirements_invalid', field: 'requirements', reason: 'The target source is missing, archived, or not known to be active.' };
+  }
+  if (!archiveSource || archiveSource.archived !== false) {
+    return { code: 'archive_source_invalid', field: 'source_page_id', reason: 'The designated archive source is missing, archived, or not known to be active.' };
+  }
+
+  const target = await addEventTargetPage(exec, params.page_slug, targetSourceId, 'update');
+  const sourcePageId = Number.isInteger(params.source_page_id) && params.source_page_id > 0 ? params.source_page_id : null;
+  const causePageId = params.cause_page_id == null ? null
+    : Number.isInteger(params.cause_page_id) && params.cause_page_id > 0 ? params.cause_page_id : null;
+  if (params.cause_page_id != null && causePageId === null) {
+    return { code: 'cause_page_missing', field: 'cause_page_id', reason: 'The cause page id must be a positive whole number.' };
+  }
+  const sourcePage = sourcePageId === null ? null : await addEventInputPage(exec, sourcePageId);
+  const causePage = causePageId === null ? null : await addEventInputPage(exec, causePageId);
+
+  if (!sourcePage) return { code: 'source_missing', field: 'source_page_id', reason: 'The archive reason page does not exist.' };
+  if (sourcePage.deleted_at != null) return { code: 'source_missing', field: 'source_page_id', reason: 'The archive reason page is deleted.' };
+  if (sourcePage.source_id !== req.archiveSourceId || sourcePage.type !== 'source') {
+    return { code: 'archive_source_invalid', field: 'source_page_id', reason: 'The reason pointer must name a source page in the designated active archive source.' };
+  }
+  if (!target || target.deleted_at != null) {
+    return { code: 'page_missing', field: 'page_slug', reason: 'The target page does not exist or is deleted in the authorized source.' };
+  }
+  if (target.knowledge_revision !== req.expectedRevision) {
+    return { code: 'revision_conflict', field: 'expected_revision', reason: 'The target page revision changed after the caller read it.' };
+  }
+  if (causePageId !== null && !causePage) {
+    return { code: 'cause_page_missing', field: 'cause_page_id', reason: 'The cause page does not exist.' };
+  }
+  if (causePage && causePage.deleted_at != null) {
+    return { code: 'cause_page_missing', field: 'cause_page_id', reason: 'The cause page is deleted.' };
+  }
+  if (causePage && causePage.source_id !== targetSourceId) {
+    return { code: 'cross_source_refused', field: 'cause_page_id', reason: 'The cause page must belong to the target source.' };
+  }
+  if (causePage && causePage.type !== 'decision' && causePage.type !== 'incident') {
+    return { code: 'cause_page_missing', field: 'cause_page_id', reason: 'The cause page must be a decision or incident page.' };
+  }
+  if (!isCalendarDate(params.date)) return { code: 'date_invalid', field: 'date', reason: 'date must be a valid ISO calendar date in YYYY-MM-DD form.' };
+  if (typeof params.summary !== 'string' || params.summary.trim().length === 0) {
+    return { code: 'date_invalid', field: 'summary', reason: 'summary must be non-empty.' };
+  }
+
+  let statuses: Map<number, AddEventPageStatus>;
+  try { statuses = await addEventPageStatuses(exec, engine, [target.id, sourcePage.id, ...(causePage ? [causePage.id] : [])]); }
+  catch { return { code: 'private_source_refused', field: 'folder_rule_ids', reason: 'Page privacy and access state could not be verified.' }; }
+  const privacyHold = await validateEventPagePrivacy(engine, statuses, target, [
+    { page: sourcePage, field: 'source_page_id' },
+    ...(causePage ? [{ page: causePage, field: 'cause_page_id' as const }] : []),
+  ]);
+  if (privacyHold) return privacyHold;
+
+  if (!liveTargetScopeAllows(req.readScope, targetSourceId)
+    || !await liveTargetReadable(exec, target.id, req.readScope)) {
+    return { code: 'private_source_refused', field: 'page_readers', reason: 'The caller cannot read the target page under its current source and page scope.' };
+  }
+
+  try {
+    if (!livePointerScopeAllows(req.readScope, sourcePage.source_id)
+      || !await livePointerReadable(exec, 'provenance_source', sourcePage.id, req.readScope)) {
+      return { code: 'private_source_refused', field: 'source_page_id', reason: 'The caller cannot read the archive reason page under its current source and page scope.' };
+    }
+    if (causePage && (!livePointerScopeAllows(req.readScope, causePage.source_id)
+      || !await livePointerReadable(exec, 'provenance_event', causePage.id, req.readScope))) {
+      return { code: 'private_source_refused', field: 'cause_page_id', reason: 'The caller cannot read the cause page under its current source and page scope.' };
+    }
+  } catch {
+    return { code: 'private_source_refused', field: 'folder_rule_ids', reason: 'Caller page-read policy could not be verified.' };
+  }
+
+  return {
+    target, sourcePage, causePage, targetSourceId, date: params.date,
+    summary: sanitizeForJsonb(params.summary), detail: sanitizeForJsonb(params.detail ?? ''),
+    source: sanitizeForJsonb(sourcePage.slug), causePageId,
+  };
+}
+
+function livePointersMatch(row: TimelineDedupRow, sourcePageId: number, causePageId: number | null, source: string): boolean {
+  return row.source === source
+    && Number(row.source_page_id) === sourcePageId
+    && row.event_page_id == null
+    && (row.caused_by_event == null ? null : Number(row.caused_by_event)) === causePageId;
+}
+
+function livePointerMismatchField(row: TimelineDedupRow, sourcePageId: number, source: string): 'source_page_id' | 'event_page_id' | 'cause_page_id' {
+  return Number(row.source_page_id) !== sourcePageId || row.source !== source
+    ? 'source_page_id'
+    : row.event_page_id != null ? 'event_page_id' : 'cause_page_id';
+}
+
+function storedWriteTrust(row: LiveEventReadback): WriteTrust {
+  const tier = row.trust_tier;
+  if (tier !== 'user_confirmed' && tier !== 'operator_curated' && tier !== 'tool_observed'
+    && tier !== 'agent_written' && tier !== 'unknown' && tier !== 'external_untrusted') {
+    throw new Error('Timeline event readback has an unknown stored trust tier.');
+  }
+  const origin = row.write_origin;
+  if (origin !== null && origin !== undefined && (typeof origin !== 'object' || Array.isArray(origin))) {
+    throw new Error('Timeline event readback has an invalid stored write origin.');
+  }
+  return { tier, origin: origin == null ? null : origin as WriteTrust['origin'] };
+}
+
+async function readAndGateLiveEvent(
+  exec: SqlExecutor,
+  engine: BrainEngine,
+  resolved: ResolvedLiveEvent,
+  rowId: number,
+  inserted: boolean,
+): Promise<AddEventEntryResult> {
+  const [row] = (await exec.run(sqlFragment`
+    SELECT id::int AS id, page_id::int AS page_id, date::text AS date, source, summary, detail,
+      source_page_id::int AS source_page_id, event_page_id::int AS event_page_id,
+      caused_by_event::int AS caused_by_event, write_request_id::text AS write_request_id,
+      write_principal_kind, write_principal_id, trust_tier, write_origin
+    FROM timeline_entries WHERE id = ${rowId} FOR SHARE`)).rows as unknown as LiveEventReadback[];
+  if (!row) throw new Error('Timeline event winner could not be read back inside its transaction.');
+  if (Number(row.page_id) !== resolved.target.id || String(row.date) !== resolved.date
+    || row.source !== resolved.source || row.summary !== resolved.summary
+    || Number(row.source_page_id) !== resolved.sourcePage.id
+    || row.event_page_id != null || (row.caused_by_event == null ? null : Number(row.caused_by_event)) !== resolved.causePageId) {
+    throw new Error('Timeline event readback did not match the locked target, reason, and cause.');
+  }
+  if (typeof row.write_principal_kind !== 'string' || !row.write_principal_kind
+    || typeof row.write_principal_id !== 'string' || !row.write_principal_id) {
+    throw new Error('Timeline event attribution was not persisted.');
+  }
+
+  const storedRow: AddEventEntryStoredRow = {
+    id: Number(row.id), page_id: Number(row.page_id), date: String(row.date), source: String(row.source ?? ''),
+    summary: String(row.summary ?? ''), detail: String(row.detail ?? ''),
+    source_page_id: row.source_page_id == null ? null : Number(row.source_page_id),
+    event_page_id: row.event_page_id == null ? null : Number(row.event_page_id),
+    caused_by_event: row.caused_by_event == null ? null : Number(row.caused_by_event),
+  };
+  const trust = storedWriteTrust(row);
+  const assessment = assessTimelineForGate(storedRow, derivedGateInput(trust, row.write_request_id), await derivedGateConfig(engine));
+  if (assessment.verdict === 'reject') throw writeGateRejectedError(assessment);
+  if (assessment.verdict === 'quarantine') {
+    throw new Error('Timeline event was quarantined by the write gate; the transaction was rolled back.');
+  }
+
+  let gateReceiptId: number | null = null;
+  if (assessment.verdict === 'flag') {
+    gateReceiptId = await findTimelineWriteGateReceipt(exec, row.id, assessment);
+    if (gateReceiptId === null) {
+      gateReceiptId = await recordWriteGateReceipt(engine, {
+        targetTable: 'timeline_entries', targetId: row.id, sourceId: resolved.targetSourceId,
+        assessment, requestId: row.write_request_id,
+      });
+    }
+    if (gateReceiptId === null) throw new Error('Timeline event flag receipt could not be persisted.');
+  }
+
+  const writeReceipt: AddEventEntryWriteReceipt = {
+    row_id: Number(row.id), request_id: row.write_request_id ?? null,
+    principal: { kind: row.write_principal_kind, id: row.write_principal_id },
+  };
+  return {
+    inserted, id: Number(row.id), source_page_id: Number(row.source_page_id), event_page_id: null,
+    stored_row: storedRow, write_receipt: writeReceipt, gate_receipt_id: gateReceiptId,
+  };
+}
+
+async function addLiveEventEntrySql(
+  exec: SqlExecutor,
+  engine: BrainEngine,
+  params: AddEventEntryParams,
+  options: AddEventEntrySqlLiveOptions,
+): Promise<AddEventEntryResult> {
+  const resolved = await withEngineScope(engine, () => resolveLiveEvent(exec, engine, params, options.requirements));
+  if ('code' in resolved) return resolved;
+  const first = await timelineLiveReplayRow(exec, resolved.target.id, resolved.date, resolved.summary);
+  if (first && !livePointersMatch(first, resolved.sourcePage.id, resolved.causePageId, resolved.source)) {
+    return existingRowDiffers(livePointerMismatchField(first, resolved.sourcePage.id, resolved.source));
+  }
+  if (first) return readAndGateLiveEvent(exec, engine, resolved, Number(first.id), false);
+
+  const [inserted] = (await exec.run(sqlFragment`
+    INSERT INTO timeline_entries (page_id, date, source, summary, detail, source_page_id, event_page_id, caused_by_event)
+    VALUES (${resolved.target.id}, ${resolved.date}::date, ${resolved.source}, ${resolved.summary}, ${resolved.detail},
+      ${resolved.sourcePage.id}, NULL, ${resolved.causePageId})
+    ON CONFLICT DO NOTHING RETURNING id`)).rows as Array<{ id: number }>;
+  if (inserted) return readAndGateLiveEvent(exec, engine, resolved, Number(inserted.id), true);
+
+  const raced = await timelineLiveReplayRow(exec, resolved.target.id, resolved.date, resolved.summary);
+  if (!raced) throw new Error('Timeline event insert conflicted without a readable winner.');
+  if (!livePointersMatch(raced, resolved.sourcePage.id, resolved.causePageId, resolved.source)) {
+    return existingRowDiffers(livePointerMismatchField(raced, resolved.sourcePage.id, resolved.source));
+  }
+  return readAndGateLiveEvent(exec, engine, resolved, Number(raced.id), false);
+}
+
+async function findTimelineWriteGateReceipt(
+  exec: SqlExecutor,
+  targetId: number,
+  assessment: WriteGateAssessment,
+): Promise<number | null> {
+  if (assessment.verdict !== 'flag' || assessment.contentHash === null) return null;
+  const [row] = (await exec.run(sqlFragment`
+    SELECT id::int AS id FROM write_gate_receipts
+    WHERE target_table = 'timeline_entries' AND target_id = ${String(targetId)}
+      AND content_hash = ${assessment.contentHash} AND detector_version = ${assessment.detectorVersion}
+    ORDER BY id LIMIT 1`)).rows as Array<{ id: number }>;
+  return row ? Number(row.id) : null;
 }
 
 /** Shared SQL implementation for the fixture-only add_event engine method. */
@@ -246,7 +558,12 @@ export async function addEventEntrySql(
   exec: SqlExecutor,
   engine: BrainEngine,
   params: AddEventEntryParams,
+  liveOptions?: AddEventEntrySqlLiveOptions,
 ): Promise<AddEventEntryResult> {
+  if (liveOptions) return addLiveEventEntrySql(exec, engine, params, liveOptions);
+  if (params.cause_page_id != null) {
+    return { code: 'live_requirements_invalid', field: 'requirements', reason: 'Cause pointers are accepted only with the strict live requirements.' };
+  }
   const sourceId = params.source_id ?? 'default';
   const target = await addEventTargetPage(exec, params.page_slug, sourceId);
   const sourcePageId = Number.isInteger(params.source_page_id) && params.source_page_id > 0 ? params.source_page_id : null;
@@ -427,6 +744,33 @@ function timelinePageAllowed(alias: TimelinePageAlias, scope: PageReadScope | un
   return sqlFragment`${pageAlias}.deleted_at IS NULL
     AND EXISTS (SELECT 1 FROM sources live_source WHERE live_source.id = ${pageAlias}.source_id AND live_source.archived IS NOT TRUE)
     ${sourceCond} ${accessCond} ${eligibleCond}`;
+}
+
+async function livePointerReadable(
+  exec: SqlExecutor,
+  alias: 'provenance_source' | 'provenance_event',
+  pageId: number,
+  readScope: TimelineProvenanceScope & PageReadScope,
+): Promise<boolean> {
+  const opts = { ...readScope, excludePrivate: true, enforceCallerPageAccess: true };
+  const scope = timelineProvenanceScope(opts);
+  const pageAlias = trustedSql(TIMELINE_PAGE_ALIASES[alias]);
+  const [row] = (await exec.run(sqlFragment`
+    SELECT EXISTS (SELECT 1 FROM pages ${pageAlias}
+      WHERE ${pageAlias}.id = ${pageId} AND ${timelinePageAllowed(alias, scope, opts)}) AS readable`)).rows;
+  return row?.readable === true;
+}
+
+async function liveTargetReadable(
+  exec: SqlExecutor,
+  pageId: number,
+  readScope: AddEventEntryLiveRequirements['readScope'],
+): Promise<boolean> {
+  const opts = { ...readScope, excludePrivate: true, enforceCallerPageAccess: true };
+  const [row] = (await exec.run(sqlFragment`
+    SELECT EXISTS (SELECT 1 FROM pages p
+      WHERE p.id = ${pageId} AND ${timelineOwnerPageAllowed('p', opts)}) AS readable`)).rows;
+  return row?.readable === true;
 }
 
 function timelineOwnerPageAllowed(alias: 'p', opts?: TimelineProvenanceScope & PageReadScope): SqlFragment {

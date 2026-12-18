@@ -58,7 +58,7 @@ describe('addEventEntry acceptance source contracts', () => {
     expect(wrapperSource).toContain('withCoordinatedWrite(tx, [sourceId], write, attribution)');
     expect(wrapperSource).toContain('withWriteAttribution(tx, attribution, write)');
     expect(wrapperSource).toContain('trust: ctx.trust');
-    expect(wrapperSource).toContain('engine.addEventEntry(params, { attribution, trust, managed: false, live: true })');
+    expect(wrapperSource).toContain('engine.addEventEntry(params, { attribution, trust, managed: false, live: true, requirements })');
     expect(wrapperSource).toContain('live add_event wrapper; engine method enforces on-disk, managed and attribution guards');
     expect(wrapperSource).toContain('if (error === managedModeHold)');
   });
@@ -69,5 +69,34 @@ describe('addEventEntry acceptance source contracts', () => {
     expect(wrapperSource.indexOf('if (!fixtureAllowed)')).toBeLessThan(wrapperSource.indexOf('engine.transaction(async tx =>'));
     expect(wrapperSource).toContain('on local on-disk PGLite brains through the live path');
     expect(engineSqlSource).toContain('export async function addTimelineEntry(');
+  });
+
+  test('P6a live writes carry a typed archive, target revision, write authority, and caller read scope', () => {
+    expect(wrapperSource).toContain('export interface AddEventEntryLiveRequirements');
+    expect(wrapperSource).toContain('archiveSourceId: string');
+    expect(wrapperSource).toContain('expectedRevision: string');
+    expect(wrapperSource).toContain('authorizedWriteSourceId: string');
+    expect(wrapperSource).toContain('readScope: PageReadScope & TimelineProvenanceScope');
+    expect(wrapperSource).toContain('requirements?: AddEventEntryLiveRequirements');
+    expect(engineSqlSource).toContain("sourcePage.type !== 'source'");
+    expect(engineSqlSource).toContain('knowledge_revision');
+  });
+
+  test('P6a persists cause separately, gates the readback row, and reuses an existing gate receipt', () => {
+    expect(engineSqlSource).toContain('caused_by_event');
+    expect(engineSqlSource).toContain('SELECT id::int AS id, page_id::int AS page_id, date::text AS date, source, summary, detail');
+    expect(engineSqlSource).toContain('assessTimelineForGate');
+    expect(engineSqlSource).toContain('findTimelineWriteGateReceipt');
+    expect(engineSqlSource).toContain('recordWriteGateReceipt');
+    expect(engineSqlSource).toContain('gate_receipt_id');
+    expect(engineSqlSource).toContain('write_principal_kind');
+    expect(engineSqlSource).toContain('write_request_id');
+  });
+
+  test('P6a authorizes the target page through caller source scope and timeline read policy', () => {
+    expect(engineSqlSource).toContain('liveTargetScopeAllows(req.readScope, targetSourceId)');
+    expect(engineSqlSource).toContain('liveTargetReadable(exec, target.id, req.readScope)');
+    expect(engineSqlSource).toContain("timelineOwnerPageAllowed('p', opts)");
+    expect(engineSqlSource).toContain("addEventTargetPage(exec, params.page_slug, targetSourceId, 'update')");
   });
 });
