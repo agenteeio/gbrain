@@ -1,6 +1,7 @@
 /**
  * GST-2492 PR 2: where the facts of a strict source that have no Git home stand, and what `gbrain repair facts-home` does
  * with each (the doctor check `strict_facts_outside_git` reads the same scan). Read-only.
+ * Explicit `set_state` rows are omitted: they are database-only state, not pending fence adoption.
  *
  * Groups, one per row:
  * - `entity_page_exists`: a database-only fact (or a fact held on memory/unattributed) whose entity now has a page; the
@@ -28,6 +29,7 @@ import { holdingSlugSql, UNATTRIBUTED_MEMORY_SLUG } from '../facts-fence.ts';
 import { resolveEntitySlugWithSource } from '../entities/resolve.ts';
 import { getWorktreeBinding } from '../persistence/ownership.ts';
 import { adoptableClaim, pageHasFile, planPageFence, type UnfencedFactRow } from './unfenced-facts.ts';
+import { fenceOwnedSourcePredicate } from './fence-ownership.ts';
 import { ambiguousHeldReason, heldFactTarget, holdingHome, holdingPageFor } from './held-fact-move.ts';
 
 export const FACTS_HOME_DOCS = 'docs/guides/repair.md#facts-home';
@@ -76,7 +78,8 @@ export async function scanFactsHome(engine: BrainEngine, sourceId: string): Prom
   const pageLive = 'EXISTS (SELECT 1 FROM pages p WHERE p.source_id=f.source_id AND p.slug=f.entity_slug AND p.deleted_at IS NULL)';
   const unfenced = await engine.executeRaw<UnfencedFactRow & { dimension: string | null; page_deleted: boolean }>(`SELECT ${ROW_COLUMNS}, f.dimension, ${pageLive} AS page_exists,
     EXISTS (SELECT 1 FROM pages p WHERE p.source_id=f.source_id AND p.slug=f.entity_slug AND p.deleted_at IS NOT NULL) AS page_deleted FROM facts f
-    WHERE f.source_id=$1 AND f.row_num IS NULL AND f.expired_at IS NULL ORDER BY f.entity_slug NULLS FIRST, f.id`, [sourceId]);
+    WHERE f.source_id=$1 AND f.row_num IS NULL AND f.expired_at IS NULL AND ${fenceOwnedSourcePredicate('f')}
+    ORDER BY f.entity_slug NULLS FIRST, f.id`, [sourceId]);
   for (const row of unfenced) {
     const base = { id: Number(row.id), entity_slug: row.entity_slug };
     if (row.dimension != null) { add({ ...base, group: 'ontology_observation', reason: row.dimension }); continue; }

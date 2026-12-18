@@ -302,6 +302,9 @@ for (const backend of testBackends()) describe(`git-gap census (git-canonical G1
       `INSERT INTO facts (source_id, fact, source, row_num, source_markdown_slug, entity_slug, expired_at) VALUES ('default', $1, 'test', $2, $3, $3, ${expired ? 'now()' : 'NULL'})`, [claim, rowNum, slug]);
     await insertFact('unfenced active', null, null);
     await insertFact('unfenced expired', null, null, true);
+    // State facts are intentionally database-only, so they are not a Git-home gap.
+    await engine.executeRaw(`INSERT INTO facts (source_id, fact, kind, visibility, source, row_num, source_markdown_slug, entity_slug, dimension)
+      VALUES ('default', 'state fact', 'state', 'world', 'set_state', NULL, NULL, 'notes/filed', NULL)`);
     await insertFact('fenced on a gone page', 1, 'notes/gone');
     await insertFact('fenced on an unfiled page', 1, 'notes/unfiled');
     await insertFact('fenced on a derived page', 1, 'atoms/a1');

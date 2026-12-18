@@ -4464,7 +4464,7 @@
         "kind": "type",
         "name": "SetStateFactEntryHold",
         "signature": [
-          "{ code: \"write_tool_not_enabled\" | \"live_requirements_invalid\" | \"page_unavailable\" | \"page_not_public\" | \"page_not_readable\" | \"cross_source_refused\" | \"archive_page_invalid\" | \"checkout_backed_source\" | \"revision_conflict\" | \"supersede_unavailable\" | \"write_gate_blocked\"; field: \"engine\" | \"slug\" | \"source_page_id\" | \"caused_by_event\" | \"supersedes_fact_id\" | \"expected_revision\"; reason: string; }"
+          "{ code: \"write_tool_not_enabled\" | \"live_requirements_invalid\" | \"page_unavailable\" | \"page_not_public\" | \"page_not_readable\" | \"cross_source_refused\" | \"archive_page_invalid\" | \"revision_conflict\" | \"supersede_unavailable\" | \"write_gate_blocked\"; field: \"engine\" | \"slug\" | \"source_page_id\" | \"caused_by_event\" | \"supersedes_fact_id\" | \"expected_revision\"; reason: string; }"
         ]
       },
       {

@@ -29,6 +29,7 @@ import { sqlFragment, trustedSql } from './fragment.ts';
 import { compileRowNormalizer } from './normalize.ts';
 import { deletedPageProjectionHiddenSql, projectionEligibleSql } from '../eligibility/sql.ts';
 import { FACT_WITHDRAWAL_STAMP_DEFERRED_SETTING } from '../facts/insert-guard-schema.ts';
+import { FENCE_OWNED_SOURCE_PREDICATE } from '../facts/fence-ownership.ts';
 import { privateProvenanceFilterUnderPolicy } from '../search/private-visibility.ts';
 import { factVisibilitySql, onOwnedMemoryPageSql } from '../access/member-facts.ts';
 import { storedTrustTier } from '../trust/tier.ts';
@@ -305,6 +306,7 @@ export async function insertFacts(
         const expiredLegacyFilter = del.preserveExpiredLegacy
           ? sqlFragment`AND NOT (row_num IS NULL AND expired_at IS NOT NULL)`
           : sqlFragment``;
+        const fenceOwnedSourceFilter = trustedSql(FENCE_OWNED_SOURCE_PREDICATE);
         const prefixes = del.excludeSourcePrefixes;
         if (prefixes && prefixes.length > 0) {
           const patterns = prefixes.map(p => `${p}%`);
@@ -312,6 +314,7 @@ export async function insertFacts(
             DELETE FROM facts
             WHERE source_id = ${ctx.source_id}
               AND source_markdown_slug = ${del.slug}
+              AND ${fenceOwnedSourceFilter}
               AND NOT (COALESCE(source, '') LIKE ANY(${patterns}))
               ${expiredLegacyFilter}
           `);
@@ -319,7 +322,8 @@ export async function insertFacts(
         } else {
           const r = await tx.run(sqlFragment`
             DELETE FROM facts
-            WHERE source_id = ${ctx.source_id} AND source_markdown_slug = ${del.slug} ${expiredLegacyFilter}
+            WHERE source_id = ${ctx.source_id} AND source_markdown_slug = ${del.slug}
+              AND ${fenceOwnedSourceFilter} ${expiredLegacyFilter}
           `);
           deleted = r.affectedRows;
         }
@@ -395,6 +399,7 @@ export async function deleteFactsForPage(
     const expiredLegacyFilter = opts?.preserveExpiredLegacy
       ? sqlFragment`AND NOT (row_num IS NULL AND expired_at IS NOT NULL)`
       : sqlFragment``;
+    const fenceOwnedSourceFilter = trustedSql(FENCE_OWNED_SOURCE_PREDICATE);
     if (prefixes && prefixes.length > 0) {
       // #1928: keep rows whose `source` matches an excluded prefix (e.g.
       // `cli:` conversation facts). COALESCE so NULL/empty-source fence rows
@@ -404,13 +409,15 @@ export async function deleteFactsForPage(
         DELETE FROM facts
         WHERE source_id = ${source_id}
           AND source_markdown_slug = ${slug}
+          AND ${fenceOwnedSourceFilter}
           AND NOT (COALESCE(source, '') LIKE ANY(${patterns}))
           ${expiredLegacyFilter}
       `);
       return { deleted: result.affectedRows };
     }
     const result = await exec.run(sqlFragment`
-      DELETE FROM facts WHERE source_id = ${source_id} AND source_markdown_slug = ${slug} ${expiredLegacyFilter}
+      DELETE FROM facts WHERE source_id = ${source_id} AND source_markdown_slug = ${slug}
+        AND ${fenceOwnedSourceFilter} ${expiredLegacyFilter}
     `);
     return { deleted: result.affectedRows };
   }
