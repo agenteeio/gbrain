@@ -58,7 +58,7 @@ async function seedFromEnvironment(): Promise<void> {
   assertSafeE2eDatabaseUrl(databaseUrl);
 
   const hostname = new URL(databaseUrl).hostname;
-  if (!['localhost', '127.0.0.1', '::1'].includes(hostname)) {
+  if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(hostname)) {
     throw new Error('Refusing to seed a non-local Postgres host.');
   }
 

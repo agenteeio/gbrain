@@ -4184,6 +4184,10 @@ More: [docs/guides/bootstrap.md#pending-verify](../../docs/guides/bootstrap.md#p
 |---|---|---|---|---|---|---|
 | This caller is not authorized for the operation. | Only the operator of the brain host can change what blocks this. | Only the brain host's operator can resolve this. Tell the user the message and run `gbrain doctor --json` on the brain host. | host_admin | `gbrain doctor --json` | 1 | no |
 
+Reasons: `write_tool_not_enabled`.
+
+Override: reason `write_tool_not_enabled`: caller, exit 1, not retryable.
+
 ### persistence_restart_required
 
 <a id="persistence_restart_required"></a>
