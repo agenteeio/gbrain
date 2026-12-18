@@ -110,6 +110,7 @@ import { transcriptsOperations } from './ops/transcripts.ts';
 import { connectorsOperations } from './ops/connectors.ts';
 import { sourcesOperations } from './ops/sources.ts';
 import { factsOperations } from './ops/facts.ts';
+import { setStateOperations } from './ops/set-state.ts';
 import { qmMemoryOperations } from './ops/qm-memory.ts';
 import { purgeOperations } from './ops/purge.ts';
 import { codeIntelOperations } from './ops/code-intel.ts';
@@ -218,7 +219,7 @@ export const operations: Operation[] = [
   ...entityIdentityOperations,
   // v0.31: hot memory (extract_facts, recall, context_pack, delta,
   // forget_fact) — ops/facts.ts
-  ...factsOperations, ...purgeOperations, ...qmMemoryOperations, ...memorySettingsOperations, // + GST-359 QM memory pair — ops/qm-memory.ts; GBRA-219 memory settings — ops/memory-settings.ts
+  ...factsOperations, ...setStateOperations, ...purgeOperations, ...qmMemoryOperations, ...memorySettingsOperations, // + GST-359 QM memory pair — ops/qm-memory.ts; GBRA-219 memory settings — ops/memory-settings.ts
   // v0.32.6: contradiction probe MCP surface (M3) — ops/insights.ts
   find_contradictions,
   // v0.33: expertise + relationship-proximity routing — ops/insights.ts
@@ -241,8 +242,7 @@ export const operations: Operation[] = [
   ...loopsOperations, ...questionsOperations, ...noticesOperations, // + agent contract v1 A6 mute_notice — ops/notices.ts
 ];
 
-// Area taxonomy + output redaction: one finalize step shared with the CLI's
-// per-op loader (src/core/operation-load.ts).
+// Shared CLI and MCP operation finalization.
 for (const op of operations) finalizeOperation(op);
 
 export const operationsByName = Object.fromEntries(

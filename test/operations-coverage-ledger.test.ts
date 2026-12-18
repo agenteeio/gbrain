@@ -86,6 +86,7 @@ const LEDGER: Record<string, string> = {
   list_link_sources: 'test/link-source-namespaced-regex.test.ts',
   traverse_graph: 'test/regressions/v0_36_frontier_cap.test.ts',
   add_event: 'test/redesign-add-event-operation.test.ts',
+  set_state: 'test/redesign-set-state-operation.test.ts',
   add_timeline_entry: 'test/timeline-entry-subagent-fence.test.ts',
   get_timeline: 'test/get-timeline-op.test.ts',
   get_stats: 'test/cli-bigint-normalize.test.ts',

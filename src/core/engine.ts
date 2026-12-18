@@ -3,6 +3,7 @@ import type { EngineCapabilities } from './engine-capabilities.ts';
 import type { OwnerOnlyTriggerState } from './access/owner-only-marks.ts';
 import type { AddEventEntryContext, AddEventEntryParams, AddEventEntryResult } from './timeline-event-entry.ts';
 export type { AddEventEntryContext, AddEventEntryHold, AddEventEntryLiveRequirements, AddEventEntryParams, AddEventEntryResult, AddEventEntryStoredRow, AddEventEntryWrite, AddEventEntryWriteReceipt } from './timeline-event-entry.ts';
+export type { SetStateFactEntryContext, SetStateFactEntryHold, SetStateFactEntryLiveRequirements, SetStateFactEntryParams, SetStateFactEntryResult } from './state-fact-entry.ts';
 import type { GetVersionsOpts, PageVersionRows } from './page-state/version-types.ts';
 import type { PageSnapshotBatch } from './page-snapshot-batch.ts';
 import type { EntityKeyRow, EntityKeyRowsOpts } from './engine-sql/entity-keys.ts';
@@ -2426,7 +2427,7 @@ export interface BrainEngine {
    * fence-owned — a destructive wipe-and-reinsert pass would delete them and
    * never recreate them (the page has no `## Facts` fence). Omitted ⇒ legacy
    * behavior (delete every fact on the page coordinate). NULL/empty `source`
-   * rows are always deletable (fence default).
+   * rows are always deletable (fence default). `set_state` rows are preserved as database-only state facts.
    *
    * #2646: `preserveExpiredLegacy` protects soft-expired legacy rows
    * (`row_num IS NULL AND expired_at IS NOT NULL`) — the record left by

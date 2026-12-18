@@ -2,8 +2,8 @@
   "golden": {
     "exitCode": 0,
     "stderr": "",
-    "stdoutBytes": 304087,
-    "stdoutSha256": "d0e74f80efb39fe4ab670b3870d88ddb55edddfeb9d0780130070b6e97a90b9e",
+    "stdoutBytes": 306636,
+    "stdoutSha256": "90913243417437314711612fe1a259ec3a65e0c5128ed260ee2bb737347c2284",
     "toolNames": [
       "remember",
       "entity",
@@ -170,6 +170,7 @@
       "context_pack",
       "delta",
       "forget_fact",
+      "set_state",
       "purge_fact",
       "list_page_purges",
       "unpurge_page",
@@ -7771,6 +7772,87 @@
           },
           "required": [
             "id"
+          ],
+          "type": "object"
+        },
+        "scope": "write"
+      },
+      {
+        "description": "Write one public state fact for an entity page, linked to a readable archive page. An optional cause page and active state fact can be linked; repeats are idempotent.",
+        "idempotent": true,
+        "local_only": true,
+        "mutating": true,
+        "name": "set_state",
+        "parameters": {
+          "caused_by_event": "integer?",
+          "claim_metric": "string?",
+          "claim_period": "string?",
+          "claim_unit": "string?",
+          "claim_value": "number?",
+          "expected_revision": "string?",
+          "fact": "string",
+          "force": "boolean?",
+          "slug": "string",
+          "source_page_id": "integer",
+          "supersedes_fact_id": "integer?",
+          "valid_from": "string?"
+        },
+        "required_scopes": [],
+        "schema": {
+          "properties": {
+            "caused_by_event": {
+              "description": "Optional positive page id for a readable cause page in the entity page’s source.",
+              "type": "integer"
+            },
+            "claim_metric": {
+              "description": "Optional metric name.",
+              "type": "string"
+            },
+            "claim_period": {
+              "description": "Optional metric period.",
+              "type": "string"
+            },
+            "claim_unit": {
+              "description": "Optional metric unit.",
+              "type": "string"
+            },
+            "claim_value": {
+              "description": "Optional numeric metric value.",
+              "type": "number"
+            },
+            "expected_revision": {
+              "description": "Revision read; omit to merge onto the current page.",
+              "type": "string"
+            },
+            "fact": {
+              "description": "One current state statement.",
+              "type": "string"
+            },
+            "force": {
+              "description": "Ignore the revision.",
+              "type": "boolean"
+            },
+            "slug": {
+              "description": "Entity page slug in the current source.",
+              "type": "string"
+            },
+            "source_page_id": {
+              "description": "Positive page id for a readable archive page of type source in the entity page’s source.",
+              "type": "integer"
+            },
+            "supersedes_fact_id": {
+              "description": "Optional active state fact id for this entity page and source to supersede.",
+              "type": "integer"
+            },
+            "valid_from": {
+              "description": "Optional strict ISO calendar date (YYYY-MM-DD).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "fact",
+            "source_page_id"
           ],
           "type": "object"
         },

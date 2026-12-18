@@ -6757,6 +6757,78 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
     "area": "memory"
   },
   {
+    "name": "set_state",
+    "area": "memory",
+    "idempotent": true,
+    "mutating": true,
+    "scope": "write",
+    "localOnly": true,
+    "outputRedaction": "retrieval",
+    "description": "Write one public state fact for an entity page, linked to a readable archive page. An optional cause page and active state fact can be linked; repeats are idempotent.",
+    "params": {
+      "expected_revision": {
+        "type": "string",
+        "description": "Revision read; omit to merge onto the current page.",
+        "fullSurfaceOnly": true
+      },
+      "force": {
+        "type": "boolean",
+        "description": "Ignore the revision.",
+        "fullSurfaceOnly": true
+      },
+      "slug": {
+        "type": "string",
+        "required": true,
+        "description": "Entity page slug in the current source."
+      },
+      "fact": {
+        "type": "string",
+        "required": true,
+        "description": "One current state statement."
+      },
+      "source_page_id": {
+        "type": "integer",
+        "required": true,
+        "description": "Positive page id for a readable archive page of type source in the entity page’s source."
+      },
+      "caused_by_event": {
+        "type": "integer",
+        "description": "Optional positive page id for a readable cause page in the entity page’s source."
+      },
+      "supersedes_fact_id": {
+        "type": "integer",
+        "description": "Optional active state fact id for this entity page and source to supersede."
+      },
+      "claim_metric": {
+        "type": "string",
+        "description": "Optional metric name."
+      },
+      "claim_value": {
+        "type": "number",
+        "description": "Optional numeric metric value."
+      },
+      "claim_unit": {
+        "type": "string",
+        "description": "Optional metric unit."
+      },
+      "claim_period": {
+        "type": "string",
+        "description": "Optional metric period."
+      },
+      "valid_from": {
+        "type": "string",
+        "description": "Optional strict ISO calendar date (YYYY-MM-DD)."
+      }
+    },
+    "cliHints": {
+      "name": "set-state",
+      "positional": [
+        "slug",
+        "fact"
+      ]
+    }
+  },
+  {
     "name": "purge_fact",
     "idempotent": true,
     "outputRedaction": "no_stored_text",

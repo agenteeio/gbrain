@@ -36,8 +36,8 @@
               "string",
               "string"
             ],
-            "sql": "DELETE FROM facts WHERE source_id = $1 AND source_markdown_slug = $2",
-            "textSha256": "ad0a03d8037eae74ce57f587e17394174a05bf32062ef587649d31c99989d18c"
+            "sql": "DELETE FROM facts WHERE source_id = $1 AND source_markdown_slug = $2 AND source IS DISTINCT FROM 'set_state'",
+            "textSha256": "acc15099f21bc5a7c4d0951447da5df1ccc0dbdf244d40bf66b7f2882103757d"
           }
         ],
         "excludeSourcePrefixes+preserveExpiredLegacy": [
@@ -48,8 +48,8 @@
               "string",
               "array<string>"
             ],
-            "sql": "DELETE FROM facts WHERE source_id = $1 AND source_markdown_slug = $2 AND NOT (COALESCE(source, '') LIKE ANY($3)) AND NOT (row_num IS NULL AND expired_at IS NOT NULL)",
-            "textSha256": "de63611fe2d1aa6d73121e64b48318e5e701b7b84c99e07481aa0ade5710da7e"
+            "sql": "DELETE FROM facts WHERE source_id = $1 AND source_markdown_slug = $2 AND source IS DISTINCT FROM 'set_state' AND NOT (COALESCE(source, '') LIKE ANY($3)) AND NOT (row_num IS NULL AND expired_at IS NOT NULL)",
+            "textSha256": "761ad494051217ada244b9354599545e1a7c69ff983d26c0d49ca586d24d9288"
           }
         ]
       },
@@ -481,8 +481,8 @@
               "string",
               "array<string>"
             ],
-            "sql": "DELETE FROM facts WHERE source_id = $1 AND source_markdown_slug = $2 AND NOT (COALESCE(source, '') LIKE ANY($3)) AND NOT (row_num IS NULL AND expired_at IS NOT NULL)",
-            "textSha256": "d8bac29d63d7b45be173318debf41fc45c13781f6d72c027a277eb494c004021"
+            "sql": "DELETE FROM facts WHERE source_id = $1 AND source_markdown_slug = $2 AND source IS DISTINCT FROM 'set_state' AND NOT (COALESCE(source, '') LIKE ANY($3)) AND NOT (row_num IS NULL AND expired_at IS NOT NULL)",
+            "textSha256": "e6c02e857d43caee511f2aa97a8b54a5908a018ae3e413ee523bd10c475679c6"
           },
           {
             "lane": "tx",

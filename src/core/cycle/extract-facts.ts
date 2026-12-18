@@ -19,8 +19,8 @@
  *
  * Warning-bearing parses are non-authoritative and preserve that page's
  * existing index. A page with no fence expires and detaches its fence-owned
- * rows; `cli:` conversation facts and soft-expired legacy rows are not
- * fence-owned and are left alone. Active fence-owned rows of soft-deleted
+ * rows; `cli:` conversation facts, `set_state` facts and soft-expired legacy
+ * rows are not fence-owned and are left alone. Active fence-owned rows of soft-deleted
  * pages are expired at the start of each run.
  *
  * Unfenced rows (#5299): each run first fences the source's active
@@ -83,6 +83,7 @@ import {
 import { writeReceipt } from '../extract/receipt-writer.ts';
 import { fenceUnfencedFacts, isFenceHold, planUnfencedFacts } from '../facts/unfenced-facts.ts';
 import { heldMoveIncomplete, moveHeldFacts } from '../facts/held-fact-move.ts';
+import { fenceOwnedSourcePredicate } from '../facts/fence-ownership.ts';
 import { classifyRunStop, upsertExtractRollup } from '../extract/rollup-writer.ts';
 import { factsFenceView } from '../facts-fence.ts';
 import { fenceReadOf, publishFenceGeneration, readFenceBlocks, FACT_FENCE_KIND, type FenceRead } from '../generations/fence.ts';
@@ -340,9 +341,9 @@ async function underPageLock<T>(
 
 /**
  * Fence-owned DB rows for one page coordinate. Excludes `cli:`-origin
- * conversation facts (#1928) — they are not fence-owned, so they must
- * neither count as "stale" (which would force a wipe every cycle) nor
- * be compared against the fence's row set. Mirrors the
+ * conversation facts (#1928) and `set_state` facts: neither is fence-owned,
+ * so neither counts as "stale" (which would force a wipe every cycle) nor
+ * gets compared against the fence's row set. Mirrors the
  * excludeSourcePrefixes filter deleteFactsForPage applies on the wipe.
  *
  * Also excludes soft-expired legacy rows (#2646: `row_num IS NULL AND
@@ -365,12 +366,13 @@ async function listExistingFactsForPage(
     `SELECT id, fact, source, row_num, superseded_by, expired_at, kind, visibility, notability, context,
             valid_from, valid_until, confidence, claim_metric, claim_value, claim_unit, claim_period,
             embedding IS NOT NULL AS has_embedding
-       FROM facts
-      WHERE source_id = $1
-        AND source_markdown_slug = $2
-        AND COALESCE(source, '') NOT LIKE 'cli:%'
-        AND NOT (row_num IS NULL AND expired_at IS NOT NULL)
-      ORDER BY row_num ASC, id ASC`,
+       FROM facts f
+      WHERE f.source_id = $1
+        AND f.source_markdown_slug = $2
+        AND COALESCE(f.source, '') NOT LIKE 'cli:%'
+        AND ${fenceOwnedSourcePredicate('f')}
+        AND NOT (f.row_num IS NULL AND f.expired_at IS NOT NULL)
+      ORDER BY f.row_num ASC, f.id ASC`,
     [sourceId, slug],
   );
 }
@@ -782,6 +784,7 @@ async function pendingLegacyRows(engine: BrainEngine, sourceId: string): Promise
        FROM facts f
       WHERE f.source_id = $1
         AND f.row_num IS NULL
+        AND ${fenceOwnedSourcePredicate('f')}
         AND f.dimension IS NULL
         AND f.entity_slug IS NOT NULL
         AND f.expired_at IS NULL
@@ -925,13 +928,27 @@ export async function runExtractFacts(
   // that own legacy rows are held, so one unadoptable row no longer stops
   // the pass for the whole source. A phantom that is the provenance page of
   // an ontology observation is held too: the move would rewrite the
-  // observation's subject and expire it.
+  // observation's subject and expire it. Active set_state facts also hold
+  // their bare subject and any bare page they reference; those rows do not
+  // have a fence position for the redirect to migrate.
   let phantomResult: PhantomPassResult = emptyPhantomPassResult();
   if (opts.brainDir) {
-    const holdSlugs = new Set([...legacySlugs, ...(await engine.executeRaw<{ slug: string }>(
-      `SELECT DISTINCT source_markdown_slug AS slug FROM facts
-        WHERE source_id = $1 AND dimension IS NOT NULL AND expired_at IS NULL AND source_markdown_slug NOT LIKE '%/%'`,
-      [sourceId])).map(row => row.slug)]);
+    const ontologyAndStateSlugs = (await engine.executeRaw<{ slug: string }>(
+      `SELECT source_markdown_slug AS slug FROM facts
+        WHERE source_id = $1 AND dimension IS NOT NULL AND expired_at IS NULL AND source_markdown_slug NOT LIKE '%/%'
+       UNION
+       SELECT p.slug
+         FROM facts f
+         JOIN pages p ON p.source_id = f.source_id
+          AND (p.slug = f.entity_slug OR p.id = f.source_page_id OR p.id = f.caused_by_event)
+        WHERE f.source_id = $1
+          AND f.source = 'set_state'
+          AND f.expired_at IS NULL
+          AND f.superseded_by IS NULL
+          AND p.deleted_at IS NULL
+          AND p.slug NOT LIKE '%/%'`,
+      [sourceId])).map(row => row.slug);
+    const holdSlugs = new Set([...legacySlugs, ...ontologyAndStateSlugs]);
     try {
       phantomResult = await runPhantomRedirectPass(
         engine,
