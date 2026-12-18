@@ -1208,6 +1208,7 @@ fn delete_for_page(
             }
         }
         if kept
+            || row.source == "set_state"
             || (args.preserve_expired_legacy
                 && row.row_num.is_none()
                 && row.expired_at_us.is_some())

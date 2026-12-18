@@ -609,7 +609,8 @@ async function prepareFactFenceAdoption(unbounded: BrainEngine, row: WriteReques
     const current = await readFacts(db, row.source_id, facts.map(f => f.id), lock);
     for (const assignment of facts) {
       const fact = current.find(f => f.id === assignment.id);
-      if (!fact || pinnedFactHash(fact.value) !== assignment.hash || !ownsRow(fact.value, assignment.row_num) || fact.value.expired_at !== null
+      if (!fact || fact.value.source === 'set_state' || pinnedFactHash(fact.value) !== assignment.hash
+        || !ownsRow(fact.value, assignment.row_num) || fact.value.expired_at !== null
         || (held ? fact.value.source_markdown_slug !== fromSlug || fact.value.row_num === null : fact.value.row_num !== null)) {
         throw opError('revision_conflict', 'A legacy fact changed, was already adopted or moved to another owner before adoption.',
           `A legacy fact on ${row.slug} in ${row.source_id} changed before fact-fence adoption request ${row.request_id} published; nothing was written. The next fact backfill run re-reads the facts and plans a fresh request.`,

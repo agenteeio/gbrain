@@ -15,7 +15,7 @@ import { effectiveWriteTrust } from '../src/core/trust/tier.ts';
 import { __resetPrivateVisibilityCacheForTests } from '../src/core/search/private-visibility.ts';
 import { runCli } from './helpers/cli-spawn.ts';
 import { withEnv } from './helpers/with-env.ts';
-import { renderFactsTable } from '../src/core/facts-fence.ts';
+import { renderFactsTable, replaceOrInsertFactsFence } from '../src/core/facts-fence.ts';
 import { scanFactsHome } from '../src/core/facts/facts-home.ts';
 import { fenceIntegrityResult } from '../src/commands/doctor/checks/fence-integrity.ts';
 import { computeExtractHealthCheck } from '../src/commands/doctor.ts';
@@ -703,25 +703,36 @@ describe('set_state real CLI acceptance', () => {
     }
   }, 300_000);
 
-  test('default checkout source created by init retains set_state through CLI extract-facts', async () => {
+  test('prebound unmanaged checkout reconciles on-disk facts and retains set_state through CLI extract-facts', async () => {
     const cliHome = join(scratch, `content-root-home-${unique()}`);
     const contentRoot = join(scratch, `content-root-${unique()}`);
     mkdirSync(cliHome, { recursive: true });
     mkdirSync(contentRoot, { recursive: true });
     const entitySlug = `people/checkout-state-${unique()}`;
     const archiveSlug = `archive/checkout-state-${unique()}`;
-    // Prebind the unmanaged fixture so init preserves this root; a fresh --content-root is GBrain-owned, not syncable.
+    // This prebound, unmanaged checkout deliberately skips managed activation; init preserves its content root.
     const cliDatabasePath = join(cliHome, '.gbrain', 'brain.pglite');
     await cliEngine.connect({ database_path: cliDatabasePath });
     await cliEngine.initSchema();
     await cliEngine.executeRaw('UPDATE sources SET local_path=$1 WHERE id=$2', [contentRoot, 'default']);
-    await cliEngine.putPage(entitySlug, {
+    const fenceRow = { rowNum: 1, claim: 'Synthetic on-disk fence fact', kind: 'fact' as const, confidence: 1,
+      visibility: 'world' as const, notability: 'medium' as const, source: 'fixture:fence', active: true };
+    const entityPage = await cliEngine.putPage(entitySlug, {
       type: 'person', title: entitySlug,
-      compiled_truth: `Synthetic checkout entity.\n\n## Facts\n\n${renderFactsTable([])}`,
+      compiled_truth: replaceOrInsertFactsFence('Synthetic checkout entity.', renderFactsTable([fenceRow])),
     }, { sourceId: 'default' });
-    await cliEngine.putPage(archiveSlug, {
+    const archivePage = await cliEngine.putPage(archiveSlug, {
       type: 'source', title: archiveSlug, compiled_truth: 'Synthetic public archive.',
     }, { sourceId: 'default' });
+    await cliEngine.executeRaw('UPDATE pages SET source_path=$1 WHERE id=$2', [`${entitySlug}.md`, entityPage.id]);
+    await cliEngine.executeRaw('UPDATE pages SET source_path=$1 WHERE id=$2', [`${archiveSlug}.md`, archivePage.id]);
+    for (const slug of [entitySlug, archiveSlug]) {
+      const snapshot = await cliEngine.readPageSnapshot(slug, { sourceId: 'default' });
+      if (!snapshot) throw new Error(`synthetic checkout page is unavailable: ${slug}`);
+      const file = join(contentRoot, `${slug}.md`);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, serializePageToMarkdown(snapshot.page, snapshot.tags));
+    }
     await cliEngine.disconnect();
 
     const env = { GBRAIN_NO_BANNER: '1', GBRAIN_BACKUP_CHECK: '0' };
@@ -736,6 +747,7 @@ describe('set_state real CLI acceptance', () => {
     const [archive] = await cliEngine.executeRaw<{ id: number }>('SELECT id::int AS id FROM pages WHERE source_id=$1 AND slug=$2', ['default', archiveSlug]);
     expect(archive).toBeDefined();
     await cliEngine.disconnect();
+    expect(readFileSync(join(contentRoot, `${entitySlug}.md`), 'utf8')).toContain('Synthetic on-disk fence fact');
 
     const write = await run(['set-state', entitySlug, 'Synthetic content-root state', '--source-page-id', String(archive!.id), '--json']);
     expect(write.exitCode).toBe(0);
@@ -745,9 +757,12 @@ describe('set_state real CLI acceptance', () => {
 
     const extracted = await run(['dream', '--phase', 'extract_facts', '--source', 'default', '--json']);
     expect(extracted.exitCode).toBe(0);
-    const report = JSON.parse(extracted.stdout) as { phases?: Array<{ phase: string; status: string; summary: string; details?: { legacyRowsPending?: number; legacyPages?: string[] } }> };
+    const report = JSON.parse(extracted.stdout) as { phases?: Array<{ phase: string; status: string; summary: string; details?: {
+      legacyRowsPending?: number; legacyPages?: string[]; factsInserted?: number; warnings?: string[];
+    } }> };
     const extractFacts = report.phases?.find(phase => phase.phase === 'extract_facts');
-    expect(extractFacts).toMatchObject({ status: 'ok', details: { legacyRowsPending: 0, legacyPages: [] } });
+    expect(extractFacts).toMatchObject({ status: 'warn', details: { legacyRowsPending: 0, legacyPages: [], factsInserted: 1 } });
+    expect(extractFacts?.details?.warnings?.join('\n')).toContain('embedding gateway unavailable');
     expect(extractFacts?.summary).not.toContain('skipped');
     const after = await run(['recall', '--entity', entitySlug, '--json']);
     expect(after.exitCode).toBe(0);
@@ -757,6 +772,10 @@ describe('set_state real CLI acceptance', () => {
       "SELECT row_num, expired_at FROM facts WHERE source_id='default' AND entity_slug=$1 AND source='set_state' AND expired_at IS NULL", [entitySlug]);
     expect(active).toHaveLength(1);
     expect(active[0]).toEqual({ row_num: null, expired_at: null });
+    const reconciledFence = await verifyEngine.executeRaw<{ fact: string; row_num: number; source: string }>(
+      'SELECT fact, row_num, source FROM facts WHERE source_id=$1 AND source_markdown_slug=$2 AND row_num IS NOT NULL ORDER BY row_num',
+      ['default', entitySlug]);
+    expect(reconciledFence).toEqual([{ fact: 'Synthetic on-disk fence fact', row_num: 1, source: 'fixture:fence' }]);
     expect((await computeExtractHealthCheck(verifyEngine)).status).toBe('ok');
     await verifyEngine.disconnect();
   }, 300_000);

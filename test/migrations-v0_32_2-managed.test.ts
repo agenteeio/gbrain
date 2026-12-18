@@ -79,6 +79,40 @@ for (const backend of testBackends()) {
     } });
   }, 120_000);
 
+  test(`${backend}: file-backed managed adoption rejects set_state before publication`, async () => {
+    let stateFactId = 0;
+    await managedBrain(async ({ engine, root }) => {
+      const authority = (await maintenancePreflight(engine, 'default'))!;
+      const snapshot = (await engine.readPageSnapshot(LEGACY_FILE_SLUG, { sourceId: 'default' }))!;
+      const file = join(root, `${LEGACY_FILE_SLUG}.md`);
+      const fileBefore = readFileSync(file, 'utf8');
+      const [occupied] = await engine.executeRaw<{ max_row_num: number | null }>(
+        'SELECT max(row_num)::int AS max_row_num FROM facts WHERE source_id=$1 AND source_markdown_slug=$2',
+        ['default', LEGACY_FILE_SLUG]);
+      const rowNum = Number(occupied?.max_row_num ?? 0) + 1;
+      const facts = parseFactsFence(snapshot.page.compiled_truth).facts;
+      const content = replaceOrInsertFactsFence(serializePageToMarkdown(snapshot.page, snapshot.tags), renderFactsTable([
+        ...facts,
+        { rowNum, claim: 'Synthetic managed state fact', kind: 'state', confidence: 1, visibility: 'world',
+          notability: 'medium', source: 'set_state', active: true },
+      ]));
+
+      await expect(submitFactFenceAdoption(engine, authority, LEGACY_FILE_SLUG, {
+        content, expectedRevision: snapshot.revision, assignments: [{ id: stateFactId, row_num: rowNum }], file: true,
+      })).rejects.toMatchObject({ code: 'revision_conflict' });
+      expect(readFileSync(file, 'utf8')).toBe(fileBefore);
+      expect(await engine.executeRaw('SELECT source, row_num, expired_at FROM facts WHERE id=$1', [stateFactId]))
+        .toEqual([{ source: 'set_state', row_num: null, expired_at: null }]);
+    }, { databaseUrl, setup: async ({ engine, root }) => {
+      await seedLegacyManagedContent(engine, root);
+      const inserted = await engine.insertFact({
+        fact: 'Synthetic managed state fact', kind: 'state', visibility: 'world',
+        entity_slug: LEGACY_FILE_SLUG, source: 'set_state',
+      }, { source_id: 'default' });
+      stateFactId = inserted.id;
+    } });
+  }, 120_000);
+
   test(`${backend}: legacy facts are fenced through the coordinator and adopted in place`, async () => {
     let seed!: LegacySeed;
     await managedBrain(async ({ engine, root }) => {
