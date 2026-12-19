@@ -226,6 +226,14 @@ describe('chronicle ops: srcalpha scope never surfaces srcbeta identity', () => 
     }
   });
 
+  test('an empty local provenance grant withholds Chronicle rows and event-page metadata', async () => {
+    const emptyLocalGrant = () => ctxOf({ remote: false, localTimelineProvenanceSourceIds: [] });
+    const rows = await chronicle_day.handler(emptyLocalGrant(), { date: CROSS_DATE }) as any[];
+    expect(rows.some(row => row.summary === 'alpha cross row summary')).toBe(false);
+    expect(JSON.stringify(rows)).not.toContain('beta-secret');
+    expect(JSON.stringify(rows)).not.toContain('betakind');
+  });
+
   test('chronicle_since — control sees beta, scoped does not (incl. the CROSS row)', async () => {
     const control = await chronicle_since.handler(localWide(), { date: '2026-06-01' });
     expect(leakToken(control)).not.toBeNull();

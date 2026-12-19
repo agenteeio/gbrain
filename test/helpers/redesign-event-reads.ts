@@ -100,6 +100,17 @@ export async function assertRedesignEventReadFiltering(engine: BrainEngine): Pro
   assert.deepEqual(narrowTimeline.map(row => row.id), [seenVisible], 'getTimeline filters hidden rows before its limit');
   assert(!narrowTimeline.some(row => crossSourceIds.includes(Number(row.id)) || Number(row.id) === latestHidden || Number(row.id) === seenHidden));
 
+  const emptyProvenanceTimeline = await engine.getTimeline(OWNER, {
+    ...narrow, provenanceSourceIds: [], after: '2026-06-18', before: '2026-06-18',
+  });
+  assert.deepEqual(emptyProvenanceTimeline.map(row => row.summary), ['VISIBLE_NULL_POINTERS'],
+    'an explicit empty provenance grant withholds rows with any page pointer');
+  const legacyEmptyOwnerScope = await engine.getTimeline(OWNER, {
+    sourceIds: [], after: '2026-06-18', before: '2026-06-18',
+  });
+  assert(legacyEmptyOwnerScope.some(row => row.summary === 'HIDDEN_SOURCE_POINTER'),
+    'an empty legacy owner sourceIds scope retains its unscoped behavior');
+
   const broad = readScope([ALPHA, BETA]);
   const authorized = await engine.getTimeline(OWNER, { ...broad, after: '2026-06-18', before: '2026-06-18' });
   assert(authorized.some(row => Number(row.id) === crossSourceIds[0]), 'the provenance grant admits a live beta pointer');
@@ -115,6 +126,12 @@ export async function assertRedesignEventReadFiltering(engine: BrainEngine): Pro
   ].includes(summary)), 'all three pointers and mixed pointers are checked');
   assert(!onDateSummaries.includes('HIDDEN_DATE_BEFORE_LIMIT'));
   assert.notEqual(visibleNull, visibleSameSource);
+
+  const emptyProvenanceChronicle = await engine.getTimelineForDate('2026-06-18', {
+    ...narrow, provenanceSourceIds: [],
+  });
+  assert.deepEqual(emptyProvenanceChronicle.map(row => row.summary), ['VISIBLE_NULL_POINTERS'],
+    'chronicle reads fail closed for an explicit empty provenance grant');
 
   const since = await engine.getSince('2025-01-01', { ...narrow, limit: 1 });
   assert.deepEqual(since.map(row => row.summary), ['VISIBLE_SINCE_FALLBACK'], 'getSince filters before its limit');

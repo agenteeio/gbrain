@@ -726,6 +726,9 @@ const TIMELINE_PAGE_ALIASES = {
 } as const;
 type TimelinePageAlias = keyof typeof TIMELINE_PAGE_ALIASES;
 
+// null is an explicit provenance deny; undefined keeps the legacy unscoped owner scope.
+type TimelinePageScope = PageReadScope | null | undefined;
+
 const TIMELINE_SOURCE_COLUMNS = {
   p: 'p.source_id',
   ep: 'ep.source_id',
@@ -749,7 +752,8 @@ function timelineSourceCond(alias: TimelinePageAlias, opts?: PageReadScope): Sql
 }
 
 /** A page is in the resolved caller scope and remains readable at query time. */
-function timelinePageAllowed(alias: TimelinePageAlias, scope: PageReadScope | undefined, opts?: TimelineProvenanceScope & PageReadScope): SqlFragment {
+function timelinePageAllowed(alias: TimelinePageAlias, scope: TimelinePageScope, opts?: TimelineProvenanceScope & PageReadScope): SqlFragment {
+  if (scope === null) return trustedSql('FALSE');
   const pageAlias = trustedSql(TIMELINE_PAGE_ALIASES[alias]);
   const sourceCond = timelineSourceCond(alias, scope);
   const accessCond = opts?.excludePrivate
@@ -795,7 +799,8 @@ function timelineOwnerPageAllowed(alias: 'p', opts?: TimelineProvenanceScope & P
 }
 
 /** The pointer grant is independent of the owner page's target scope. */
-function timelineProvenanceScope(opts?: TimelineProvenanceScope & PageReadScope): PageReadScope | undefined {
+function timelineProvenanceScope(opts?: TimelineProvenanceScope & PageReadScope): TimelinePageScope {
+  if (opts?.provenanceSourceIds !== undefined && opts.provenanceSourceIds.length === 0) return null;
   if (opts?.provenanceUnscoped === true) return undefined;
   if (opts?.provenanceSourceIds !== undefined) return { sourceIds: opts.provenanceSourceIds };
   if (opts?.provenanceSourceId !== undefined) return { sourceId: opts.provenanceSourceId };
