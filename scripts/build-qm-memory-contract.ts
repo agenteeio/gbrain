@@ -36,9 +36,6 @@ export const QM_CONTRACT_PATHS: Record<QmContractVersion, string> = {
 export const QM_CONTRACT_PATH = QM_CONTRACT_PATHS[1];
 /** The personal tools v4 marks scope_read, frozen: context_pack is marked from v5 on. */
 const V4_SCOPE_READ_OPS: ReadonlySet<string> = new Set(['entity', 'find_experts', 'get_backlinks', 'get_page', 'get_timeline', 'query', 'volunteer_context', 'whois']);
-/** v4's source_ids parameter wording, frozen with that published contract. */
-const V4_SOURCE_IDS_DESCRIPTION = 'Narrow to these sources (omit or [] for all you can read).';
-const CURRENT_SOURCE_IDS_DESCRIPTION = 'Narrow search to these sources; omit or pass [] for the default search scope you can read.';
 /** The arguments v1 publishes per tool, frozen: later arguments appear from v2 on. */
 const V1_PARAMS: Record<string, readonly string[]> = { memory_recall: ['query', 'max_chars', 'acting_user'], memory_write: ['facts', 'idempotency_key', 'acting_user'] };
 /** The arguments v2 publishes per tool, frozen: #8694's query_keep appears from v3 on. */
@@ -186,10 +183,7 @@ function toolEntry(name: string, version: QmContractVersion) {
     name, description: text?.description ?? op.description, scope: op.scope ?? 'read', mutating: op.mutating === true,
     input_schema: { type: 'object', properties: Object.fromEntries(params.map(([k, v]) => {
       const schema = paramDefToSchema(v);
-      const description = version === 4 && k === 'source_ids' && schema.description === CURRENT_SOURCE_IDS_DESCRIPTION
-        ? V4_SOURCE_IDS_DESCRIPTION
-        : text?.params[k];
-      return [k, description ? { ...schema, description } : schema];
+      return [k, text?.params[k] ? { ...schema, description: text.params[k] } : schema];
     })),
       required: params.filter(([, v]) => v.required).map(([k]) => k) },
   };
