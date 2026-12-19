@@ -349,12 +349,10 @@ const volunteer_chronicle: Operation = {
       remote: ctx.remote !== false,
       ...await readPolicyOpts(ctx),
       ...timelineProvenanceScopeOpts(ctx),
-      // Orientation is proactive even when invoked by the local CLI: apply
-      // current reader access to owners and pointers, and keep private pages
-      // out of the model-facing timeline. Explicit Chronicle inspection ops
-      // retain their trusted-local behavior.
-      excludePrivate: true,
-      enforceCallerPageAccess: true,
+      // Remote orientation applies current reader access and keeps private
+      // pages out of the model-facing timeline. Trusted local inspection keeps
+      // its established visibility, like the explicit Chronicle read ops.
+      ...(ctx.remote === false ? {} : { excludePrivate: true, enforceCallerPageAccess: true }),
       eligibility: await proactiveEligibility(ctx, 'volunteer_chronicle', { minTrust: p.min_trust }),
     });
     // Same fail-closed diary redaction as the timeline reads: the loader

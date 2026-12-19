@@ -745,7 +745,6 @@ function timelineSourceCond(alias: TimelinePageAlias, opts?: PageReadScope): Sql
   const column = trustedSql(TIMELINE_SOURCE_COLUMNS[alias]);
   if (sourceIds && sourceIds.length > 0) return sqlFragment`AND ${column} = ANY(${sourceIds}::text[])`;
   if (sourceId) return sqlFragment`AND ${column} = ${sourceId}`;
-  if (sourceIds !== undefined) return sqlFragment`AND FALSE`;
   return sqlFragment``;
 }
 

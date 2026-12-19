@@ -186,6 +186,7 @@ const SWEEP: Record<string, Row> = {
   open_loops: { args: {}, content: false },
   // retrieval — write/admin/agent (add_timeline_entry echoes the stored entry in its receipt)
   add_timeline_entry: { args: { slug: 'notes/n1', date: TODAY, summary: planted('new timeline'), request_id: randomUUID() } },
+  add_event: { skip: 'local-only write; its stored-row result is covered by the dedicated add-event operation suites' },
   ontology_propose: { skip: 'write op; returns the merged ontology row, covered by the wrapper registration test' },
   extract_entities: { skip: 'write op over the extraction pipeline; covered by the wrapper registration test' },
   quarantine_list: { args: {}, content: false },
@@ -222,6 +223,7 @@ const SWEEP: Record<string, Row> = {
   get_memory_settings: { args: {} },
   // no_stored_text — write receipts (the planted content is the caller's own
   // input here; the receipt must not echo it)
+  set_state: { skip: 'local-only write receipt; returns ids and status, never the stored fact text' },
   remember: { args: { fact: planted('remembered'), provenance: 'test:sweep', request_id: randomUUID() } },
   put_page: { args: { slug: 'notes/sweep-put', content: `---\ntitle: sweep\n---\n${planted('put body')}`, request_id: randomUUID() } },
   capture: { args: { content: planted('captured'), request_id: randomUUID() } },

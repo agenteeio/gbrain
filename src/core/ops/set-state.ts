@@ -36,7 +36,7 @@ const set_state: Operation = {
   mutating: true,
   scope: 'write',
   localOnly: true,
-  outputRedaction: 'retrieval',
+  outputRedaction: 'no_stored_text',
   description: 'Write one public state fact for an entity page, linked to a readable archive page. An optional cause page and active state fact can be linked; repeats are idempotent.',
   params: {
     ...MERGE_PRECONDITION_PARAMS,

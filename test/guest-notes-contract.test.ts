@@ -71,6 +71,7 @@ const CLASSIFIED: Record<string, Args | { skip: string }> = {
   traverse_graph: { slug: GUEST },
   wanted_pages: {},
   add_timeline_entry: skip(WRITE),
+  add_event: skip('local-only write; remote guest dispatch cannot invoke its stored-row result'),
   get_timeline: { slug: GUEST },
   get_versions: { slug: GUEST, include_body: true },
   quarantine_list: {},
