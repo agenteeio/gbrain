@@ -368,7 +368,7 @@
             },
             "source_ids": {
               "type": "array",
-              "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
+              "description": "Narrow to these sources (omit or [] for all you can read).",
               "items": {
                 "type": "string"
               }
@@ -744,7 +744,7 @@
             },
             "source_ids": {
               "type": "array",
-              "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
+              "description": "Narrow to these sources (omit or [] for all you can read).",
               "items": {
                 "type": "string"
               }
@@ -959,7 +959,7 @@
             },
             "source_ids": {
               "type": "array",
-              "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
+              "description": "Narrow to these sources (omit or [] for all you can read).",
               "items": {
                 "type": "string"
               }
@@ -1087,7 +1087,7 @@
             },
             "source_ids": {
               "type": "array",
-              "description": "Narrow search to these sources; omit or pass [] for the default search scope you can read.",
+              "description": "Narrow to these sources (omit or [] for all you can read).",
               "items": {
                 "type": "string"
               }

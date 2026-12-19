@@ -48,7 +48,12 @@ const V1_DEFERRED_OPS: readonly string[] = ['capture', 'extract_facts', 'list_wr
  */
 const DEFERRED_AFTER_V5: ReadonlySet<string> = new Set(['promote_guest_note']);
 /** Tool text v3 to v5 published before it changed, frozen: GST-3256 added phone numbers to whois. */
-export const V5_TOOL_TEXT: Record<string, { description: string; params: Record<string, string> }> = {
+const V5_SOURCE_IDS_DESCRIPTION = 'Narrow to these sources (omit or [] for all you can read).';
+export const V5_TOOL_TEXT: Record<string, { description?: string; params: Record<string, string> }> = {
+  find_experts: { params: { source_ids: V5_SOURCE_IDS_DESCRIPTION } },
+  get_timeline: { params: { source_ids: V5_SOURCE_IDS_DESCRIPTION } },
+  query: { params: { source_ids: V5_SOURCE_IDS_DESCRIPTION } },
+  volunteer_context: { params: { source_ids: V5_SOURCE_IDS_DESCRIPTION } },
   whois: {
     description: 'Exact identity lookup: entity pages whose email, title or declared alias equals an email address or name, ignoring case, accents and quotes. Never fuzzy: empty matches means no exact match; ambiguous means several.',
     params: { query: "Email address or name, e.g. 'alice@acme-example.com'." },
