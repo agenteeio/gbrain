@@ -1,0 +1,10 @@
+bun test v1.4.4 (38afee6c8)
+  Setting up brain schema (v335)...
+  329 migration(s) applied
+  Setting up brain schema (v335)...
+  329 migration(s) applied
+
+ 13 pass
+ 0 fail
+ 137 expect() calls
+Ran 13 tests across 2 files. [3.70s]

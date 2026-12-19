@@ -1,0 +1,161 @@
+src/commands/access-rules.ts(422,171): error TS2550: Property 'toSpliced' does not exist on type 'string[]'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2023' or later.
+src/commands/doctor/checks/foreign-writers.ts(249,28): error TS2550: Property 'findLast' does not exist on type '{ head_before: string | null; msg: string; t: number; who: string; resolved: boolean; }[]'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2023' or later.
+src/commands/doctor/checks/foreign-writers.ts(249,37): error TS7006: Parameter 'i' implicitly has an 'any' type.
+src/commands/doctor/checks/upgrade-health.ts(168,8): error TS2550: Property 'toSorted' does not exist on type 'SelfUpgradeAuditEvent[]'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2023' or later.
+src/commands/doctor/checks/upgrade-health.ts(168,18): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/commands/doctor/checks/upgrade-health.ts(168,21): error TS7006: Parameter 'b' implicitly has an 'any' type.
+src/commands/doctor/checks/upgrade-health.ts(177,37): error TS7006: Parameter 'e' implicitly has an 'any' type.
+src/core/audit/self-upgrade-audit.ts(77,14): error TS2550: Property 'toSorted' does not exist on type 'SelfUpgradeAuditEvent[]'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2023' or later.
+src/core/audit/self-upgrade-audit.ts(77,24): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/core/audit/self-upgrade-audit.ts(77,27): error TS7006: Parameter 'b' implicitly has an 'any' type.
+src/core/belief/purge-mirror.ts(33,70): error TS2307: Cannot find module '../facts/derivation-inputs.ts' or its corresponding type declarations.
+src/core/belief/purge-mirror.ts(228,40): error TS7006: Parameter 'r' implicitly has an 'any' type.
+src/core/belief/purge.ts(32,33): error TS2307: Cannot find module '../facts/derivation-inputs.ts' or its corresponding type declarations.
+src/core/company-brain/sample.ts(1,21): error TS2307: Cannot find module './sample/company.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(2,24): error TS2307: Cannot find module './sample/competitors/competitor-example.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(3,22): error TS2307: Cannot find module './sample/customers/acme-example.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(4,25): error TS2307: Cannot find module './sample/decisions/2026-05-02-focus-grocery.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(5,22): error TS2307: Cannot find module './sample/decisions/2026-08-20-focus-3pl.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(6,23): error TS2307: Cannot find module './sample/inbox/extracted/2026-09-10-acme-qbr.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(7,20): error TS2307: Cannot find module './sample/meetings/2026-08-19-gtm-review.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(8,21): error TS2307: Cannot find module './sample/meetings/2026-09-10-acme-qbr.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(9,19): error TS2307: Cannot find module './sample/people/alice-example.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(10,17): error TS2307: Cannot find module './sample/people/bob-example.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(11,19): error TS2307: Cannot find module './sample/people/casey-example.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(12,21): error TS2307: Cannot find module './sample/product.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(13,22): error TS2307: Cannot find module './sample/strategy.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(14,22): error TS2307: Cannot find module './sample/suppliers/supplier-example.md' or its corresponding type declarations.
+src/core/company-brain/sample.ts(15,20): error TS2307: Cannot find module './sample/weekly/2026-W37.md' or its corresponding type declarations.
+src/core/connectors/connector-text.ts(23,48): error TS2550: Property 'isWellFormed' does not exist on type 'string'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2024' or later.
+src/core/cycle/nightly-probe-fixtures.ts(10,32): error TS2307: Cannot find module '../../../test/fixtures/longmemeval-nightly.jsonl' or its corresponding type declarations.
+src/core/cycle/nightly-probe-fixtures.ts(11,27): error TS2307: Cannot find module '../../../test/fixtures/conversation-formats/all.jsonl' or its corresponding type declarations.
+src/core/cycle/nightly-probe-fixtures.ts(12,31): error TS2307: Cannot find module '../../../test/fixtures/conversation-formats/adversarial.jsonl' or its corresponding type declarations.
+src/core/facts/purge.ts(34,70): error TS2307: Cannot find module './derivation-inputs.ts' or its corresponding type declarations.
+src/core/facts/purge.ts(614,9): error TS2322: Type 'unknown' is not assignable to type 'number'.
+src/core/facts/purge.ts(614,72): error TS18046: 'a' is of type 'unknown'.
+src/core/facts/purge.ts(614,76): error TS18046: 'b' is of type 'unknown'.
+src/core/import-file.ts(1604,38): error TS7016: Could not find a declaration file for module 'heic-decode'. '/Volumes/Samsung4TB/seat-bulk/CTO/build/gbrain-redesign-1112/wt/node_modules/heic-decode/index.js' implicitly has an 'any' type.
+  Try `npm i --save-dev @types/heic-decode` if it exists or add a new declaration (.d.ts) file containing `declare module 'heic-decode';`
+src/core/import-file.ts(1607,38): error TS2345: Argument of type '{ data: Uint8ClampedArray<any>; width: any; height: any; }' is not assignable to parameter of type 'ImageData'.
+  Property 'colorSpace' is missing in type '{ data: Uint8ClampedArray<any>; width: any; height: any; }' but required in type 'ImageData'.
+src/core/import-file.ts(1618,41): error TS2307: Cannot find module '@jsquash/avif/codec/dec/avif_dec.wasm' or its corresponding type declarations.
+src/core/import-file.ts(1633,38): error TS2345: Argument of type '{ data: Uint8ClampedArray<ArrayBuffer>; width: number; height: number; }' is not assignable to parameter of type 'ImageData'.
+  Property 'colorSpace' is missing in type '{ data: Uint8ClampedArray<ArrayBuffer>; width: number; height: number; }' but required in type 'ImageData'.
+src/core/minions/handlers/supervisor-audit.ts(163,29): error TS2550: Property 'findLastIndex' does not exist on type 'SupervisorEmission[]'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2023' or later.
+src/core/minions/handlers/supervisor-audit.ts(163,43): error TS7006: Parameter 'e' implicitly has an 'any' type.
+src/core/persistence/bundle-files.ts(45,13): error TS2550: Property 'isWellFormed' does not exist on type 'string'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2024' or later.
+src/core/persistence/bundle-files.ts(48,13): error TS2550: Property 'isWellFormed' does not exist on type 'string'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2024' or later.
+src/core/persistence/page-append.ts(111,13): error TS2550: Property 'isWellFormed' does not exist on type 'string'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2024' or later.
+src/core/persistence/page-prepare.ts(46,37): error TS2307: Cannot find module '../facts/derivation-inputs.ts' or its corresponding type declarations.
+src/core/persistence/page-purge.ts(53,50): error TS2307: Cannot find module '../facts/derivation-inputs.ts' or its corresponding type declarations.
+src/core/persistence/page-purge.ts(467,47): error TS7006: Parameter 'r' implicitly has an 'any' type.
+src/core/persistence/sync-blobs.ts(246,24): error TS2550: Property 'findLastIndex' does not exist on type 'number[]'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2023' or later.
+src/core/persistence/sync-blobs.ts(246,38): error TS7006: Parameter 'start' implicitly has an 'any' type.
+src/core/pglite-engine.ts(20,38): error TS2307: Cannot find module './snapshot-schema-inputs.ts' or its corresponding type declarations.
+src/core/pglite-engine.ts(398,8): error TS7006: Parameter 'file' implicitly has an 'any' type.
+src/core/pglite-engine.ts(399,8): error TS7006: Parameter 'file' implicitly has an 'any' type.
+src/core/process-cleanup.ts(134,30): error TS2550: Property 'findLast' does not exist on type '{ key: symbol; onSignal: (signal: Signals) => void; signals?: readonly Signals[] | undefined; }[]'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2023' or later.
+src/core/process-cleanup.ts(134,39): error TS7006: Parameter 'o' implicitly has an 'any' type.
+src/core/self-upgrade-recovery.ts(67,28): error TS2550: Property 'findLastIndex' does not exist on type '{ ts: string; channel: string; action: string; current: string; latest?: string | null | undefined; outcome?: string | undefined; reason?: string | undefined; }[]'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2023' or later.
+src/core/self-upgrade-recovery.ts(67,43): error TS7006: Parameter 'e' implicitly has an 'any' type.
+src/core/self-upgrade-recovery.ts(70,44): error TS2550: Property 'findLast' does not exist on type '{ ts: string; channel: string; action: string; current: string; latest?: string | null | undefined; outcome?: string | undefined; reason?: string | undefined; }[]'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2023' or later.
+src/core/self-upgrade-recovery.ts(70,54): error TS7006: Parameter 'e' implicitly has an 'any' type.
+src/core/shared-skills/setup-bundle.ts(3,21): error TS2307: Cannot find module '../../../LICENSE' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(3,16): error TS2307: Cannot find module '../../../skills/_brain-filing-rules.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(4,16): error TS2307: Cannot find module '../../../skills/_output-rules.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(5,16): error TS2307: Cannot find module '../../../skills/academic-verify/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(6,16): error TS2307: Cannot find module '../../../skills/archive-crawler/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(7,16): error TS2307: Cannot find module '../../../skills/article-enrichment/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(8,16): error TS2307: Cannot find module '../../../skills/ask-user/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(9,16): error TS2307: Cannot find module '../../../skills/blog-ingest/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(10,16): error TS2307: Cannot find module '../../../skills/book-mirror/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(11,16): error TS2307: Cannot find module '../../../skills/brain-ingest-gate/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(12,17): error TS2307: Cannot find module '../../../skills/brain-link-discipline/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(13,17): error TS2307: Cannot find module '../../../skills/brain-ops/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(14,17): error TS2307: Cannot find module '../../../skills/brain-pdf/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(15,17): error TS2307: Cannot find module '../../../skills/brain-taxonomist/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(16,17): error TS2307: Cannot find module '../../../skills/briefing/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(17,17): error TS2307: Cannot find module '../../../skills/bulk-ingestion/MANIFEST-PATTERN.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(18,17): error TS2307: Cannot find module '../../../skills/bulk-ingestion/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(19,17): error TS2307: Cannot find module '../../../skills/capture/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(20,17): error TS2307: Cannot find module '../../../skills/chat-connectors/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(21,17): error TS2307: Cannot find module '../../../skills/citation-fixer/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(22,17): error TS2307: Cannot find module '../../../skills/citation-graph-ingest/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(23,17): error TS2307: Cannot find module '../../../skills/cold-start/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(24,17): error TS2307: Cannot find module '../../../skills/company-brainify/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(25,17): error TS2307: Cannot find module '../../../skills/concept-synthesis/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(26,17): error TS2307: Cannot find module '../../../skills/context-audit/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(27,17): error TS2307: Cannot find module '../../../skills/conventions/agent-operator-protocol.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(28,17): error TS2307: Cannot find module '../../../skills/conventions/brain-first.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(29,17): error TS2307: Cannot find module '../../../skills/conventions/brain-routing.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(30,17): error TS2307: Cannot find module '../../../skills/conventions/cron-via-minions.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(32,17): error TS2307: Cannot find module '../../../skills/conventions/exec-output.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(33,17): error TS2307: Cannot find module '../../../skills/conventions/model-routing.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(34,17): error TS2307: Cannot find module '../../../skills/conventions/page-privacy.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(35,17): error TS2307: Cannot find module '../../../skills/conventions/quality.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(36,17): error TS2307: Cannot find module '../../../skills/conventions/regex-discipline.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(37,17): error TS2307: Cannot find module '../../../skills/conventions/schema-evolution.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(38,17): error TS2307: Cannot find module '../../../skills/conventions/subagent-routing.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(39,17): error TS2307: Cannot find module '../../../skills/conventions/test-before-bulk.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(40,17): error TS2307: Cannot find module '../../../skills/conventions/untrusted-content.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(41,17): error TS2307: Cannot find module '../../../skills/conversation-archive/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(42,17): error TS2307: Cannot find module '../../../skills/correction-pipeline/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(43,17): error TS2307: Cannot find module '../../../skills/cron-scheduler/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(44,17): error TS2307: Cannot find module '../../../skills/cross-modal-review/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(45,17): error TS2307: Cannot find module '../../../skills/daily-task-manager/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(46,17): error TS2307: Cannot find module '../../../skills/daily-task-prep/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(47,17): error TS2307: Cannot find module '../../../skills/data-loss-gate/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(48,17): error TS2307: Cannot find module '../../../skills/data-research/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(49,17): error TS2307: Cannot find module '../../../skills/db-repair/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(50,17): error TS2307: Cannot find module '../../../skills/draft-in-voice/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(51,17): error TS2307: Cannot find module '../../../skills/eiirp/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(52,17): error TS2307: Cannot find module '../../../skills/enrich/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(53,17): error TS2307: Cannot find module '../../../skills/fact-check/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(54,17): error TS2307: Cannot find module '../../../skills/frontmatter-guard/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(55,17): error TS2307: Cannot find module '../../../skills/functional-area-resolver/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(56,17): error TS2307: Cannot find module '../../../skills/gbrain-advisor/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(57,17): error TS2307: Cannot find module '../../../skills/gbrain-upgrade/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(58,17): error TS2307: Cannot find module '../../../skills/google-loops/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(59,17): error TS2307: Cannot find module '../../../skills/idea-ingest/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(60,17): error TS2307: Cannot find module '../../../skills/idea-lineage/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(61,17): error TS2307: Cannot find module '../../../skills/ingest/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(62,17): error TS2307: Cannot find module '../../../skills/maintain/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(63,17): error TS2307: Cannot find module '../../../skills/mcp-access/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(64,17): error TS2307: Cannot find module '../../../skills/measure-before-you-fix/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(65,17): error TS2307: Cannot find module '../../../skills/media-ingest/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(66,17): error TS2307: Cannot find module '../../../skills/meeting-ingestion/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(67,17): error TS2307: Cannot find module '../../../skills/migrate/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(68,17): error TS2307: Cannot find module '../../../skills/minion-orchestrator/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(69,17): error TS2307: Cannot find module '../../../skills/perplexity-research/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(70,17): error TS2307: Cannot find module '../../../skills/postgres-adopt/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(71,17): error TS2307: Cannot find module '../../../skills/publish/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(72,17): error TS2307: Cannot find module '../../../skills/query/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(73,17): error TS2307: Cannot find module '../../../skills/remote-mcp/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(74,17): error TS2307: Cannot find module '../../../skills/repo-architecture/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(75,17): error TS2307: Cannot find module '../../../skills/reports/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(76,17): error TS2307: Cannot find module '../../../skills/research-compendium/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(77,17): error TS2307: Cannot find module '../../../skills/resolve-before-asking/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(78,17): error TS2307: Cannot find module '../../../skills/schema-author/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(79,17): error TS2307: Cannot find module '../../../skills/schema-unify/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(80,17): error TS2307: Cannot find module '../../../skills/setup/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(81,17): error TS2307: Cannot find module '../../../skills/signal-detector/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(82,17): error TS2307: Cannot find module '../../../skills/skill-creator/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(83,17): error TS2307: Cannot find module '../../../skills/skill-optimizer/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(84,17): error TS2307: Cannot find module '../../../skills/skill-optimizer/skillopt-benchmark.jsonl' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(85,17): error TS2307: Cannot find module '../../../skills/skillpack-check/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(86,17): error TS2307: Cannot find module '../../../skills/smoke-test/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(87,17): error TS2307: Cannot find module '../../../skills/soul-audit/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(88,17): error TS2307: Cannot find module '../../../skills/storage-manifest/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(89,17): error TS2307: Cannot find module '../../../skills/strategic-reading/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(90,17): error TS2307: Cannot find module '../../../skills/two-tier-extraction/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(91,17): error TS2307: Cannot find module '../../../skills/voice-note-ingest/SKILL.md' or its corresponding type declarations.
+src/core/skills/bundled-skills.generated.ts(92,17): error TS2307: Cannot find module '../../../skills/webhook-transforms/SKILL.md' or its corresponding type declarations.
+src/core/text-safe.ts(43,12): error TS2550: Property 'isWellFormed' does not exist on type 'string'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2024' or later.
+src/core/text-safe.ts(43,35): error TS2550: Property 'toWellFormed' does not exist on type 'string'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2024' or later.
+src/core/trust/propagation.ts(18,69): error TS2307: Cannot find module '../facts/derivation-inputs.ts' or its corresponding type declarations.
+src/core/trust/propagation.ts(63,44): error TS7006: Parameter 'r' implicitly has an 'any' type.
+src/core/trust/propagation.ts(63,75): error TS18046: 'a' is of type 'unknown'.
+src/core/trust/propagation.ts(63,79): error TS18046: 'b' is of type 'unknown'.
+src/core/trust/propagation.ts(65,31): error TS7006: Parameter 'r' implicitly has an 'any' type.
+src/core/trust/propagation.ts(65,80): error TS7006: Parameter 'r' implicitly has an 'any' type.
+src/core/trust/taint.ts(18,60): error TS2307: Cannot find module '../facts/derivation-inputs.ts' or its corresponding type declarations.

@@ -1,0 +1,606 @@
+{
+  "mode": "read-only synthetic fixture preview",
+  "input_count": 6,
+  "report": {
+    "asOf": "2026-03-01T00:00:00.000Z",
+    "counts": {
+      "input": 6,
+      "seen": 6,
+      "acceptedStatements": 4,
+      "holds": 7,
+      "drafted": 2,
+      "drafted_with_holds": 2,
+      "held": 2
+    },
+    "refusals": [
+      {
+        "code": "unknown_citation",
+        "slug": "clients/pilot-b",
+        "message": "A proposed statement cited unknown evidence IDs: fact:99999.",
+        "page_id": 1001,
+        "statement_index": 1
+      },
+      {
+        "code": "uncited_statement",
+        "slug": "clients/pilot-b",
+        "message": "A proposed statement had no citation and was held.",
+        "page_id": 1001,
+        "statement_index": 2
+      },
+      {
+        "code": "no_usable_evidence",
+        "slug": "clients/pilot-c",
+        "page_id": 1002,
+        "message": "No eligible evidence was available for a model turn."
+      },
+      {
+        "code": "page_body_after_cutoff",
+        "slug": "clients/pilot-d",
+        "message": "The current summary body was not present by the cutoff and was withheld from model evidence."
+      },
+      {
+        "code": "no_usable_evidence",
+        "slug": "clients/pilot-d",
+        "page_id": 1003,
+        "message": "No eligible evidence was available for a model turn."
+      },
+      {
+        "code": "linked_page_unavailable_at_cutoff",
+        "slug": "clients/pilot-f",
+        "message": "The linked event page was unavailable, out of scope, private, or edited after the cutoff and was withheld.",
+        "item_id": 1998
+      },
+      {
+        "code": "linked_page_unavailable_at_cutoff",
+        "slug": "clients/pilot-f",
+        "message": "The linked event page was unavailable, out of scope, private, or edited after the cutoff and was withheld.",
+        "item_id": 4001
+      }
+    ],
+    "results": [
+      {
+        "slug": "clients/pilot-a",
+        "status": "drafted",
+        "original": {
+          "summary": "Current summary: weekly settlement is used.\n<!--- gbrain:facts:begin -->\n\n| # | claim | kind | confidence | visibility | notability | valid_from | valid_until | source | context |\n|---|-------|------|------------|------------|------------|------------|-------------|--------|---------|\n<!--- gbrain:facts:end -->\n",
+          "revision": "00000000-0000-4000-8000-000000000001"
+        },
+        "draft": {
+          "text": "Weekly settlements are scheduled for Mondays.",
+          "statements": [
+            {
+              "text": "Weekly settlements are scheduled for Mondays.",
+              "cites": [
+                "fact:7",
+                "event:7"
+              ],
+              "provenance": [
+                {
+                  "id": "fact:7",
+                  "kind": "fact",
+                  "row": {
+                    "kind": "fact",
+                    "id": 7,
+                    "source_id": "default",
+                    "entity_slug": "clients/pilot-a",
+                    "fact": "The weekly settlement runs on Mondays.",
+                    "fact_kind": "rule",
+                    "source": "fixture",
+                    "source_page_id": 3001,
+                    "caused_by_event": 7,
+                    "valid_from": "2025-10-01T00:00:00.000Z",
+                    "valid_until": null,
+                    "expired_at": null,
+                    "superseded_by": null,
+                    "set_by": null,
+                    "attributed_to": "user",
+                    "claim_metric": null,
+                    "claim_value": null,
+                    "claim_unit": null,
+                    "claim_period": null
+                  }
+                },
+                {
+                  "id": "event:7",
+                  "kind": "event",
+                  "row": {
+                    "kind": "event",
+                    "id": 7,
+                    "page_id": 1000,
+                    "date": "2026-02-10",
+                    "source": "fixture",
+                    "summary": "Weekly settlement confirmed.",
+                    "detail": "Synthetic event detail.",
+                    "source_page_id": 3001,
+                    "event_page_id": 3001
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "timeline": [
+          {
+            "kind": "event",
+            "id": 7,
+            "page_id": 1000,
+            "date": "2026-02-10",
+            "source": "fixture",
+            "summary": "Weekly settlement confirmed.",
+            "detail": "Synthetic event detail.",
+            "source_page_id": 3001,
+            "event_page_id": 3001
+          }
+        ],
+        "holds": []
+      },
+      {
+        "slug": "clients/pilot-b",
+        "status": "drafted_with_holds",
+        "original": {
+          "summary": "Current summary: account review is underway.",
+          "revision": "00000000-0000-4000-8000-000000000002"
+        },
+        "draft": {
+          "text": "Pilot B is reviewing an open account.",
+          "statements": [
+            {
+              "text": "Pilot B is reviewing an open account.",
+              "cites": [
+                "fact:20"
+              ],
+              "provenance": [
+                {
+                  "id": "fact:20",
+                  "kind": "fact",
+                  "row": {
+                    "kind": "fact",
+                    "id": 20,
+                    "source_id": "default",
+                    "entity_slug": "clients/pilot-b",
+                    "fact": "Pilot B is reviewing an open account.",
+                    "fact_kind": "state",
+                    "source": "fixture",
+                    "source_page_id": 3001,
+                    "caused_by_event": 31,
+                    "valid_from": "2026-01-01T00:00:00.000Z",
+                    "valid_until": null,
+                    "expired_at": null,
+                    "superseded_by": null,
+                    "set_by": null,
+                    "attributed_to": "assistant",
+                    "claim_metric": null,
+                    "claim_value": null,
+                    "claim_unit": null,
+                    "claim_period": null
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "timeline": [
+          {
+            "kind": "event",
+            "id": 31,
+            "page_id": 1001,
+            "date": "2026-02-11",
+            "source": "fixture",
+            "summary": "Account review started.",
+            "detail": "Synthetic event detail.",
+            "source_page_id": null,
+            "event_page_id": null
+          }
+        ],
+        "holds": [
+          {
+            "reason": "unknown_citation",
+            "text": "A claim without evidence.",
+            "cites": [
+              "fact:99999"
+            ],
+            "provenance": []
+          },
+          {
+            "reason": "uncited_statement",
+            "text": "An uncited proposal.",
+            "cites": [],
+            "provenance": []
+          },
+          {
+            "reason": "The fixture model is unsure.",
+            "text": "Whether the review is complete",
+            "cites": [
+              "event:31"
+            ],
+            "provenance": [
+              {
+                "id": "event:31",
+                "kind": "event",
+                "row": {
+                  "kind": "event",
+                  "id": 31,
+                  "page_id": 1001,
+                  "date": "2026-02-11",
+                  "source": "fixture",
+                  "summary": "Account review started.",
+                  "detail": "Synthetic event detail.",
+                  "source_page_id": null,
+                  "event_page_id": null
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "slug": "clients/pilot-c",
+        "status": "held",
+        "original": {
+          "summary": "Current summary: a human update is needed.",
+          "revision": "00000000-0000-4000-8000-000000000003"
+        },
+        "draft": null,
+        "timeline": [],
+        "holds": [
+          {
+            "reason": "no_usable_evidence",
+            "text": "No eligible evidence was available for a model turn.",
+            "cites": [],
+            "provenance": []
+          }
+        ]
+      },
+      {
+        "slug": "clients/pilot-d",
+        "status": "held",
+        "original": {
+          "summary": "A current body that changed after the cutoff.",
+          "revision": "00000000-0000-4000-8000-000000000004"
+        },
+        "draft": null,
+        "timeline": [],
+        "holds": [
+          {
+            "reason": "no_usable_evidence",
+            "text": "No eligible evidence was available for a model turn.",
+            "cites": [],
+            "provenance": []
+          }
+        ]
+      },
+      {
+        "slug": "clients/pilot-e",
+        "status": "drafted",
+        "original": {
+          "summary": "Current summary: review follows the signed handover.",
+          "revision": "00000000-0000-4000-8000-000000000005"
+        },
+        "draft": {
+          "text": "<ul><li>literal preview text</li></ul>",
+          "statements": [
+            {
+              "text": "<ul><li>literal preview text</li></ul>",
+              "cites": [
+                "event:41"
+              ],
+              "provenance": [
+                {
+                  "id": "event:41",
+                  "kind": "event",
+                  "row": {
+                    "kind": "event",
+                    "id": 41,
+                    "page_id": 1004,
+                    "date": "2026-02-01",
+                    "source": "fixture",
+                    "summary": "Signed handover recorded.",
+                    "detail": "A synthetic event with literal source markup nearby.",
+                    "source_page_id": null,
+                    "event_page_id": null
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "timeline": [
+          {
+            "kind": "event",
+            "id": 41,
+            "page_id": 1004,
+            "date": "2026-02-01",
+            "source": "fixture",
+            "summary": "Signed handover recorded.",
+            "detail": "A synthetic event with literal source markup nearby.",
+            "source_page_id": null,
+            "event_page_id": null
+          }
+        ],
+        "holds": []
+      },
+      {
+        "slug": "clients/pilot-f",
+        "status": "drafted_with_holds",
+        "original": {
+          "summary": "Current summary: one historical change is under review.",
+          "revision": "00000000-0000-4000-8000-000000000006"
+        },
+        "draft": {
+          "text": "A historical change was recorded in December.",
+          "statements": [
+            {
+              "text": "A historical change was recorded in December.",
+              "cites": [
+                "fact:30"
+              ],
+              "provenance": [
+                {
+                  "id": "fact:30",
+                  "kind": "fact",
+                  "row": {
+                    "kind": "fact",
+                    "id": 30,
+                    "source_id": "default",
+                    "entity_slug": "clients/pilot-f",
+                    "fact": "A historical change was recorded in December.",
+                    "fact_kind": "state",
+                    "source": "fixture",
+                    "source_page_id": 3002,
+                    "caused_by_event": 999,
+                    "valid_from": "2025-12-02T00:00:00.000Z",
+                    "valid_until": null,
+                    "expired_at": null,
+                    "superseded_by": null,
+                    "set_by": null,
+                    "attributed_to": "other",
+                    "claim_metric": "review_count",
+                    "claim_value": 4,
+                    "claim_unit": "cases",
+                    "claim_period": "2025-12"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "timeline": [
+          {
+            "kind": "event",
+            "id": 1007,
+            "page_id": 1005,
+            "date": "2026-01-08",
+            "source": "fixture",
+            "summary": "Recent timeline event 8.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1008,
+            "page_id": 1005,
+            "date": "2026-01-09",
+            "source": "fixture",
+            "summary": "Recent timeline event 9.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1009,
+            "page_id": 1005,
+            "date": "2026-01-10",
+            "source": "fixture",
+            "summary": "Recent timeline event 10.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1010,
+            "page_id": 1005,
+            "date": "2026-01-11",
+            "source": "fixture",
+            "summary": "Recent timeline event 11.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1011,
+            "page_id": 1005,
+            "date": "2026-01-12",
+            "source": "fixture",
+            "summary": "Recent timeline event 12.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1012,
+            "page_id": 1005,
+            "date": "2026-01-13",
+            "source": "fixture",
+            "summary": "Recent timeline event 13.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1013,
+            "page_id": 1005,
+            "date": "2026-01-14",
+            "source": "fixture",
+            "summary": "Recent timeline event 14.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1014,
+            "page_id": 1005,
+            "date": "2026-01-15",
+            "source": "fixture",
+            "summary": "Recent timeline event 15.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1015,
+            "page_id": 1005,
+            "date": "2026-01-16",
+            "source": "fixture",
+            "summary": "Recent timeline event 16.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1016,
+            "page_id": 1005,
+            "date": "2026-01-17",
+            "source": "fixture",
+            "summary": "Recent timeline event 17.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1017,
+            "page_id": 1005,
+            "date": "2026-01-18",
+            "source": "fixture",
+            "summary": "Recent timeline event 18.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1018,
+            "page_id": 1005,
+            "date": "2026-01-19",
+            "source": "fixture",
+            "summary": "Recent timeline event 19.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1019,
+            "page_id": 1005,
+            "date": "2026-01-20",
+            "source": "fixture",
+            "summary": "Recent timeline event 20.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1020,
+            "page_id": 1005,
+            "date": "2026-01-21",
+            "source": "fixture",
+            "summary": "Recent timeline event 21.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1021,
+            "page_id": 1005,
+            "date": "2026-01-22",
+            "source": "fixture",
+            "summary": "Recent timeline event 22.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1022,
+            "page_id": 1005,
+            "date": "2026-01-23",
+            "source": "fixture",
+            "summary": "Recent timeline event 23.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1023,
+            "page_id": 1005,
+            "date": "2026-01-24",
+            "source": "fixture",
+            "summary": "Recent timeline event 24.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": null
+          },
+          {
+            "kind": "event",
+            "id": 1024,
+            "page_id": 1005,
+            "date": "2026-01-25",
+            "source": "fixture",
+            "summary": "Recent timeline event 25.",
+            "detail": "Synthetic display event.",
+            "source_page_id": null,
+            "event_page_id": 4001
+          },
+          {
+            "kind": "event",
+            "id": 998,
+            "page_id": 1005,
+            "date": "2026-02-26",
+            "source": "fixture",
+            "summary": "A projected event page belongs to another source.",
+            "detail": "Synthetic cross-source event-page link.",
+            "source_page_id": null,
+            "event_page_id": 1998
+          },
+          {
+            "kind": "event",
+            "id": 997,
+            "page_id": 1005,
+            "date": "2026-02-27",
+            "source": "fixture",
+            "summary": "Pilot F review event projection.",
+            "detail": "Synthetic future-edited event page.",
+            "source_page_id": null,
+            "event_page_id": 4001
+          }
+        ],
+        "holds": [
+          {
+            "reason": "linked_page_unavailable_at_cutoff",
+            "text": "The linked event page was unavailable, out of scope, private, or edited after the cutoff and was withheld.",
+            "cites": [],
+            "provenance": []
+          },
+          {
+            "reason": "linked_page_unavailable_at_cutoff",
+            "text": "The linked event page was unavailable, out of scope, private, or edited after the cutoff and was withheld.",
+            "cites": [],
+            "provenance": []
+          }
+        ]
+      }
+    ]
+  }
+}

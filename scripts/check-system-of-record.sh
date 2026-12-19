@@ -45,6 +45,7 @@ PATTERNS=(
   'engine\.addLink\('
   'engine\.addLinksBatch\('
   'engine\.addTimelineEntry\('
+  'engine\.addEventEntry\('
   'engine\.upsertTake\('
   'engine\.expireFact\('
 )
@@ -89,7 +90,7 @@ if [ -n "$violations" ]; then
   echo
   echo "ERROR: direct writes to derived tables found outside the reconcile layer."
   echo "       Every call to engine.insertFact / insertFacts / addLink /"
-  echo "       addLinksBatch / addTimelineEntry / upsertTake / expireFact must"
+  echo "       addLinksBatch / addTimelineEntry / addEventEntry / upsertTake / expireFact must"
   echo "       either route through the extract / cycle / migration path OR"
   echo "       carry an explicit \`// gbrain-allow-direct-insert: <reason>\`"
   echo "       comment on the SAME LINE. See docs/architecture/system-of-record.md."

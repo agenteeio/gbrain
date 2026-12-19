@@ -1,0 +1,8 @@
+# Real tsc run, 2026-12-11 12:5x, HEAD 96835c6459, NODE_OPTIONS=--max-old-space-size=12288 bunx tsc --noEmit
+# The 2 errors below are pre-existing on master 2ff532609a: both files have an empty diff between master and HEAD.
+ops/wp-e2/migrate_statement_facts.ts(418,5): error TS2322: Type 'string' is not assignable to type 'FactKind | undefined'.
+test/migrate-statement-facts.test.ts(568,55): error TS2769: No overload matches this call.
+  The last overload gave the following error.
+    Argument of type 'number | undefined' is not assignable to parameter of type 'number | null'.
+      Type 'undefined' is not assignable to type 'number | null'.
+exit=2

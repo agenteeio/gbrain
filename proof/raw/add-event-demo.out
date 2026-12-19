@@ -1,0 +1,30 @@
+  Setting up brain schema (v335)...
+  v142: takes.embedding resized to vector(1024); existing take vectors cleared
+  329 migration(s) applied
+{
+  "insert": {
+    "inserted": true,
+    "id": 1,
+    "source_page_id": 1,
+    "event_page_id": null
+  },
+  "repeat": {
+    "inserted": false,
+    "id": 1,
+    "source_page_id": 1,
+    "event_page_id": null
+  },
+  "hold": {
+    "code": "source_missing",
+    "field": "source_page_id",
+    "reason": "The source page does not exist."
+  },
+  "timeline_ids": [
+    1
+  ],
+  "postgres": {
+    "code": "write_tool_not_enabled",
+    "field": "engine",
+    "reason": "Event-entry writes are enabled only on in-memory PGLite fixtures."
+  }
+}

@@ -1,0 +1,131 @@
+$ bash scripts/run-verify-parallel.sh
+[verify-parallel] PGLite snapshot active: test/fixtures/pglite-snapshot.tar
+[verify-parallel] running 104 checks: 103 in the pool, then 1 solo (pool=4, timeout=120s, logs=/var/folders/m7/fvlvkh6s4wxbybg4zbm8klw80000gn/T//gbrain-verify-3kXpdw)
+[verify-parallel] slowest checks (wall seconds, see outcomes.tsv): typecheck 96s, check:newlines 48s, check:module-size 37s, check:privacy 11s, check:pglite-embedded 10s
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+❌ verify failed: 5/104 checks did not pass
+Failed: typecheck check:skills-embedded check:test-isolation check:function-size check:public-surface
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+--- typecheck (rc=2) ---
+$ node --max-old-space-size=8192 node_modules/typescript/bin/tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/gbrain-typecheck.tsbuildinfo
+ops/wp-e2/migrate_statement_facts.ts(418,5): error TS2322: Type 'string' is not assignable to type 'FactKind | undefined'.
+test/migrate-statement-facts.test.ts(568,55): error TS2769: No overload matches this call.
+  The last overload gave the following error.
+    Argument of type 'number | undefined' is not assignable to parameter of type 'number | null'.
+      Type 'undefined' is not assignable to type 'number | null'.
+
+--- check:skills-embedded (rc=1) ---
++media-ingest/SKILL.md	d70374d3df21397380203f541ebdcc90c0bc6bc7207234349594a081e98f2719
++meeting-ingestion/SKILL.md	7f25888773e1bb37a1bf71d7dd7143ae11b7f4c1459d4e6e8617d5ad631c0272
++migrate/SKILL.md	ab7d7874bdd6cf1ef34538c2888b93b0a416f49bf04bd608dc5eccf9af9a5936
++minion-orchestrator/SKILL.md	ff6c9a7f0584531ad1813bc47a919c6aeaa3c01860fa340889c5f0f725ff356d
++perplexity-research/SKILL.md	1d6cf9f752b4a1618a04789a2f24a7f18d6feaa4ada578515842860bd5869997
++postgres-adopt/SKILL.md	8cf801e2e0d29da525a8c4ba275b91e6caffc8aae8e648cbcc8bceaab865c890
++publish/SKILL.md	271bd9ba87279429cd934509071dd032b859d59264038c38829c9af46f15c13b
++query/SKILL.md	81f1f4d8d18a364bc5d90c65cc731f73e77be6c28dc86797aaebfad7430e552d
++remote-mcp/SKILL.md	cb065c164574177323aca7076ac694db592005c733600caeeb319635e0f307d1
++repo-architecture/SKILL.md	c57c629d31676ef02f4f42f6dd55dd432e02e0d3a6397aacbbd1037138493763
++reports/SKILL.md	3d3ad45a4ebe82251244f74c98c29f633c1b4b98745ad88fdbc01bd6e43b6dec
++research-compendium/SKILL.md	487fc13fb4ebe504a08e1e436a4bce79c1958d5c198ba872a99ba3fd9aab439d
++resolve-before-asking/SKILL.md	ba5aa2ce7bf45116052625eb14fe90f0cc807b4b1490a4646b1cee11b888e897
++schema-author/SKILL.md	38efb8b48399a2dc526d7084579aa265b2ab232882605bc2f86f6ba2869619f5
++schema-unify/SKILL.md	36259f1510fd693253535bd203e32db1bfa24aaae7278c7a2e8b7d6859022708
++setup/SKILL.md	fbc57e68a559d2aa3bf03b0a5bd36a9e10fccb5e14653803e54d3e34ca4239aa
++signal-detector/SKILL.md	426a8a3b01a007dd25638e61adef510c18c3d9ce6f1c18ba3d77fdfcd3281d60
++skill-creator/SKILL.md	06fa8391d3be4fed2da7344677bd798786dda114fbdf8c676f0b77f4f0756f38
++skill-optimizer/SKILL.md	5a9ef81ba97200479bff7fa4965e1f5189cf323f0cc4aa42cec614274a544b09
++skill-optimizer/skillopt-benchmark.jsonl	5552457d6eaa32486b79796d12fcbe2c078b0c53d7fbdaf582f0fd1a17e9a381
++skillpack-check/SKILL.md	0d2d2d201ed72e19b47d7e3743b5bbdfb5c2655d1f34d29447c601fca3908f9e
++smoke-test/SKILL.md	f5099e1d2ab9dc6827096249e68414f7ae357c29b39fb069a54bb7fb74f414a5
++soul-audit/SKILL.md	7a48e180849f7502d332878c443397f90a3756f45caa94f76bcfcc7c997469c8
++storage-manifest/SKILL.md	1debbefba61007a17cda1525496875d1edfde90642adf3ec031f25a71724807e
++strategic-reading/SKILL.md	ab2cd3adc79289374cfbc5cb3d5ee17f962fd8f7f3c997a1da708da0ed67797c
++two-tier-extraction/SKILL.md	9a4a7095622000f9b91ed24750cd0b9ce64342e4dddc9528fe2df48b77566a25
++voice-note-ingest/SKILL.md	da09a82cdea92e8407a9dff946f2e25bb3ccbd433d767ea38f275e087457086d
++webhook-transforms/SKILL.md	39d3f4e21de6a899652a26fd051ae19d55cc70a8c868f251834f5fa6a8322a74
+[check-skills-embedded] FAIL: compiled binary's skill files differ from skills/ (see diff above).
+error: script "check:skills-embedded" exited with code 1
+
+--- check:test-isolation (rc=1) ---
+         64:  process.env.HOME = isolatedHome;
+         73:    if (originalHome === undefined) delete process.env.HOME;
+         74:    else process.env.HOME = originalHome;
+ERROR: test/strip-dreaming-blocks.test.ts
+       rule R1: process.env mutation; use withEnv() or rename to *.serial.test.ts
+         101:  process.env.HOME = isolatedHome;
+         112:    if (originalHome === undefined) delete process.env.HOME;
+         113:    else process.env.HOME = originalHome;
+
+check-test-isolation: FAIL (2 violation(s))
+
+Fix:
+  - For env mutations, use withEnv() from test/helpers/with-env.ts
+  - For mock.module(), rename to *.serial.test.ts (quarantine)
+  - For PGLiteEngine, follow the canonical pattern in
+    test/helpers/reset-pglite.ts JSDoc and CLAUDE.md.
+  - For configureGateway(), call resetGateway() in afterAll; it
+    puts back the preload's baseline gateway for the next file.
+  - For currentExitCode(), reset the verdict in beforeEach (or right
+    before the run it checks) with _resetCliExitVerdictForTests().
+  - For __unconfigureGatewayForTests(), call resetGateway() in
+    afterEach or afterAll; it puts back the preload's baseline gateway.
+  - For a scratch directory, use mkdtempSync(join(tmpdir(), '...')).
+  - For a process-global hook (R9), call its named undo from afterEach
+    or afterAll.
+
+Or, if this is a baseline file from before the lint shipped,
+add it to scripts/check-test-isolation.allowlist (with a TODO
+comment naming the sweep PR that will remove it).
+error: script "check:test-isolation" exited with code 1
+
+--- check:function-size (rc=1) ---
+$ bun scripts/check-function-size.ts
+FAIL: src/core/import-file.ts:213 importFromContent grew to 704 lines, over its 698-line baseline
+      key: src/core/import-file.ts	importFromContent
+FAIL: src/core/import-file.ts:343 importFromContent>importScreened grew to 572 lines, over its 570-line baseline
+      key: src/core/import-file.ts	importFromContent>importScreened
+Why:  functions over 300 lines may not appear or grow; the baseline only shrinks (W5 ratchet).
+Fix:  extract cohesive blocks into named helpers or sibling modules (phase / stage / handler-table pattern);
+      a justified exception edits scripts/function-size-baseline.tsv with an issue/TODO id in the justification.
+See:  docs/TESTING.md#function-size-ratchet
+function-size: 2 violation(s); 51 over-limit function(s), 51 baseline row(s), base: merge-base with origin/master: no baseline yet (seed), 2.2s
+error: script "check:function-size" exited with code 1
+
+--- check:public-surface (rc=1) ---
+FAIL: behavior-changes.d/requester_scope_gst363.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/resynthesis_hold_6753.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/room_cli_think_writes_gst2639.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/schema_client_behind_7776.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/serve_http_idle_timer_gbra438.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/serve_idle_upkeep_gbra438.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/session_lane_budget_gbra133.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/setup_codex_backups_gst2779.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/skill_resolver_gate_default_gst2704.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/skillpack_update_untouched.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/stable_important_three_classes_gst2818.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/storage_shelf_stored_object_type_8894.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/stored_root_predicate_7646.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/streamed_put_visibility_wording_7881.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/strict_fallback_refusal_gst2635.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/stuck_head_released_9227.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/stuck_recovery_strict_followup_7715.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/sync_anchor_relative_jobs_7646.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/synthesize_no_candidates_w3.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/thin_client_serve_stdio_bridge_8543.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/transcript_archive_default_gst2768.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/transcript_secret_rules_gst2768.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/unattended_maintenance_doctor_gbra438.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/upgrade_installs_no_autopilot.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/url_clone_fences_held_preview_7910.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/webhook_capture_no_default_fallback_gst2113.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+FAIL: behavior-changes.d/writer_fence_fail_closed_7636.md: a new behaviour-change row needs front matter with kind: breaking, action, default, fix or add (behavior-changes.d/README.md)
+Why:  stable promises that documented commands, flags, tools, config keys and exit codes change only after a 14-day announced deprecation, except for security and data-loss fixes; what never reached stable can go at once.
+See:  docs/STABILITY.md#what-stays-the-same-on-stable and deprecations.d/README.md
+error: script "check:public-surface" exited with code 1
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Generated artifact, golden or manifest drift? Run: bun run regen:all (offline, keyless; prints what changed).
+[verify-parallel] elapsed=106s | pass=99 fail=5 skip=0
+[verify-parallel] per-check logs kept in /var/folders/m7/fvlvkh6s4wxbybg4zbm8klw80000gn/T//gbrain-verify-3kXpdw (outcomes.tsv lists every check)
+error: script "verify" exited with code 1

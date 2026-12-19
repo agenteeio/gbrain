@@ -1,0 +1,22 @@
+bun test v1.4.4 (38afee6c8)
+
+test/redesign-summary-preview.test.ts:
+(pass) read-only summary preview v4 > private source and timeline event pages never reach baseline, model input, or linked evidence in PGLite [87.03ms]
+(pass) read-only summary preview v4 > holds missing and private direct source pages and admits visible direct source pages in PGLite [30.68ms]
+(pass) read-only summary preview v4 > does not admit a superseded fact when no end timestamp was stored in PGLite [22.55ms]
+(pass) read-only summary preview v4 > reports schema probe database errors as a typed reader_error hold [6.14ms]
+(pass) read-only summary preview v4 > resolves a fact cause by exact event ID and owning page in one batch read [1.73ms]
+(pass) read-only summary preview v4 > holds a fact whose cause ID is missing or belongs to another page [1.50ms]
+(pass) read-only summary preview v4 > reads 250 open facts in three producer-sized pages and records page counts [1.56ms]
+(pass) read-only summary preview v4 > confirms exactly 2,000 facts are complete at the page cap [5.18ms]
+(pass) read-only summary preview v4 > holds the whole input at the 20-page safety cap instead of summarizing a partial read [5.63ms]
+(pass) read-only summary preview v4 > filters protected body text from baseline and model payload, with injectable filters [1.26ms]
+(pass) read-only summary preview v4 > returns one typed capability hold for an executor missing pilot pointer columns [0.52ms]
+(pass) read-only summary preview v4 > normalizes offset-equivalent cutoffs and binds the same UTC instant in SQL [1.03ms]
+(pass) read-only summary preview v4 > preserves typed citations and the six-input --fixture CLI transcript [731.74ms]
+[redesign-summary-preview] assertions=70
+
+ 13 pass
+ 0 fail
+ 70 expect() calls
+Ran 13 tests across 1 file. [2.15s]
