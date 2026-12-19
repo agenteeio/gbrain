@@ -1,27 +1,50 @@
-/** Slice 2a1b: the local on-disk PGLite add_event path and its managed-mode guard. */
-import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+/** Slice 2a1b: local live add_event paths and their managed-mode guard. */
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PGLiteEngine } from '../src/core/pglite-engine.ts';
 import type { AddEventEntryContext, AddEventEntryLiveRequirements, AddEventEntryParams, BrainEngine } from '../src/core/engine.ts';
+import type { OperationContext } from '../src/core/ops/contract.ts';
+import { operations } from '../src/core/operations.ts';
 import type { WriteAttribution } from '../src/core/persistence/attribution.ts';
 import type { WriteTrust } from '../src/core/trust/tier.ts';
 import { addEventEntry, addEventLive } from '../src/core/timeline-event-entry.ts';
+import { resetPgliteState } from './helpers/reset-pglite.ts';
+import { ensureItem9EmbeddingConfig, item9PostgresUrl } from './helpers/item9-postgres.ts';
+import { seedPostgresTestBrain } from '../scripts/seed-postgres-test-brain.ts';
+
+const postgresUrl = item9PostgresUrl();
 
 let engine: BrainEngine | undefined;
 let memoryEngine: PGLiteEngine | undefined;
 let scratch = '';
+let pgSeed: Awaited<ReturnType<typeof seedPostgresTestBrain>> | undefined;
 
 beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), 'gbrain-add-event-live-'));
-  engine = new PGLiteEngine();
-  await engine.connect({ database_path: join(scratch, 'brain.pglite') });
+  if (postgresUrl) {
+    const { PostgresEngine } = await import('../src/core/postgres-engine.ts');
+    engine = new PostgresEngine();
+    await engine.connect({ database_url: postgresUrl });
+  } else {
+    engine = new PGLiteEngine();
+    await engine.connect({ database_path: join(scratch, 'brain.pglite') });
+  }
+  if (postgresUrl) await ensureItem9EmbeddingConfig(engine);
   await engine.initSchema();
   memoryEngine = new PGLiteEngine();
   await memoryEngine.connect({});
 }, 120_000);
+
+beforeEach(async () => {
+  pgSeed = undefined;
+  if (postgresUrl && engine) {
+    await resetPgliteState(engine as PGLiteEngine);
+    pgSeed = await seedPostgresTestBrain(engine);
+  }
+});
 
 afterAll(async () => {
   try { await Promise.all([memoryEngine?.disconnect(), engine?.disconnect()]); }
@@ -29,7 +52,7 @@ afterAll(async () => {
 });
 
 function requireEngine(): BrainEngine {
-  if (!engine) throw new Error('on-disk PGLite fixture did not initialize');
+  if (!engine) throw new Error('live add_event test engine did not initialize');
   return engine;
 }
 
@@ -116,6 +139,61 @@ async function scopedLiveFixture(engine: BrainEngine, name: string) {
   };
 }
 
+async function operationFixture(engine: BrainEngine, name: string) {
+  if (pgSeed) {
+    const targetSourceId = pgSeed.source_id;
+    const archiveSourceId = pgSeed.archive_source_id;
+    const targetSlug = 'people/target';
+    const targetId = pgSeed.target_page_id;
+    const sourcePageId = pgSeed.source_page_id;
+    const [target] = await engine.executeRaw<{ knowledge_revision: string }>(
+      'SELECT knowledge_revision::text AS knowledge_revision FROM pages WHERE id=$1', [targetId]);
+    if (!target?.knowledge_revision) throw new Error('seeded target fixture has no current revision');
+    const requirements: AddEventEntryLiveRequirements = {
+      targetSourceId,
+      archiveSourceId,
+      authorizedWriteSourceId: targetSourceId,
+      expectedRevision: target.knowledge_revision,
+      readScope: {
+        sourceIds: [targetSourceId, archiveSourceId],
+        provenanceSourceIds: [targetSourceId, archiveSourceId],
+        enforceCallerPageAccess: true,
+      },
+    };
+    return {
+      targetSourceId, archiveSourceId, targetSlug, targetId, sourcePageId, requirements,
+      causePageId: pgSeed.caused_by_event,
+    };
+  }
+
+  const fixture = await scopedLiveFixture(engine, name);
+  const causePageId = await makePage(engine, 'decisions/tool-cause', 'decision', fixture.targetSourceId);
+  return { ...fixture, causePageId };
+}
+
+function addEventOperation() {
+  const operation = operations.find(candidate => candidate.name === 'add_event');
+  if (!operation) throw new Error('add_event write tool is not registered');
+  return operation;
+}
+
+function operationContext(
+  engine: BrainEngine,
+  sourceId: string,
+  provenanceSourceIds: string[],
+  warnings: string[] = [],
+): OperationContext {
+  return {
+    engine,
+    remote: false,
+    dryRun: false,
+    sourceId,
+    config: { engine: engine.kind, embedding_disabled: true },
+    logger: { info() {}, warn: (message: string) => warnings.push(message), error() {} },
+    localTimelineProvenanceSourceIds: provenanceSourceIds,
+  } as unknown as OperationContext;
+}
+
 async function requirementsAtCurrentTargetRevision(
   engine: BrainEngine,
   fixture: Awaited<ReturnType<typeof scopedLiveFixture>>,
@@ -130,7 +208,7 @@ function expectHold(result: unknown, code = 'write_tool_not_enabled'): void {
   expect(result).toHaveProperty('code', code);
 }
 
-describe('addEventLive on local on-disk PGLite', () => {
+describe('addEventLive on local test brains', () => {
   test('acceptance 2: writes and replays the same event row', async () => {
     const db = requireEngine();
     const fixture = await scopedLiveFixture(db, 'write');
@@ -357,7 +435,7 @@ describe('addEventLive on local on-disk PGLite', () => {
     }
   });
 
-  test('acceptance 3: twenty parallel duplicate pairs serialize through the PGLite transaction queue', async () => {
+  test('acceptance 3: twenty parallel duplicate pairs serialize through local transactions', async () => {
     const db = requireEngine();
     const fixture = await scopedLiveFixture(db, 'parallel');
     const input = fixture.params('Parallel live event');
@@ -391,7 +469,7 @@ describe('addEventLive on local on-disk PGLite', () => {
     expect(await rowCount(db, 'people/closed-target')).toBe(0);
   });
 
-  test('managed live contexts are held before a transaction on in-memory and on-disk PGLite', async () => {
+  test('managed live contexts are held before a transaction on in-memory and the selected engine', async () => {
     if (!memoryEngine) throw new Error('in-memory PGLite fixture did not initialize');
     const disk = requireEngine();
     const input = params('people/unused', 1, 'Managed live event');
@@ -445,5 +523,94 @@ describe('addEventLive on local on-disk PGLite', () => {
     expectHold(result);
     expect(transactionRejected).toBe(true);
     expect(writeCalls).toBe(0);
+  });
+
+  test('add_event operation writes and replays its timeline row on the live engine', async () => {
+    const db = requireEngine();
+    const fixture = await operationFixture(db, 'tool-write');
+    const input = {
+      slug: fixture.targetSlug,
+      date: '2026-04-15',
+      summary: 'Tool written live event',
+      source_page_id: fixture.sourcePageId,
+      event_page_id: fixture.causePageId,
+    };
+    const warnings: string[] = [];
+    const handler = addEventOperation().handler;
+    if (!handler) throw new Error('add_event operation has no handler');
+    const first = await handler(operationContext(db, fixture.targetSourceId,
+      [fixture.targetSourceId, fixture.archiveSourceId], warnings), input) as {
+      id: number; inserted: boolean; source_page_id: number; event_page_id: number | null;
+      stored_row: { caused_by_event: number | null };
+    };
+    expect(first).toMatchObject({
+      inserted: true,
+      source_page_id: fixture.sourcePageId,
+      event_page_id: null,
+      stored_row: { caused_by_event: fixture.causePageId },
+    });
+    expect(warnings).toEqual([]);
+    const [stored] = await db.executeRaw<{
+      id: number; source_page_id: number; event_page_id: number | null; caused_by_event: number | null;
+    }>(`SELECT id::int AS id, source_page_id::int AS source_page_id,
+      event_page_id::int AS event_page_id, caused_by_event::int AS caused_by_event
+      FROM timeline_entries WHERE id=$1`, [first.id]);
+    expect(stored).toEqual({
+      id: first.id,
+      source_page_id: fixture.sourcePageId,
+      event_page_id: null,
+      caused_by_event: fixture.causePageId,
+    });
+    expect(await rowCount(db, fixture.targetSlug, fixture.targetSourceId)).toBe(1);
+
+    const replayWarnings: string[] = [];
+    const replay = await handler(operationContext(db, fixture.targetSourceId,
+      [fixture.targetSourceId, fixture.archiveSourceId], replayWarnings), input) as {
+      id: number; inserted: boolean;
+    };
+    expect(replay).toMatchObject({ inserted: false, id: first.id });
+    expect(replayWarnings).toEqual([]);
+    expect(await rowCount(db, fixture.targetSlug, fixture.targetSourceId)).toBe(1);
+
+    if (process.env.GBRAIN_TEST_ITEM9_RUN === '1') {
+      const proofDir = process.env.GBRAIN_TEST_ITEM9_PROOF_DIR
+        ? resolve(process.env.GBRAIN_TEST_ITEM9_PROOF_DIR)
+        : mkdtempSync(join(tmpdir(), 'gbrain-item9-proof-'));
+      const relativeProofDir = relative(resolve(import.meta.dir, '..'), proofDir);
+      if (!relativeProofDir || (!isAbsolute(relativeProofDir) && relativeProofDir !== '..' && !relativeProofDir.startsWith(`..${sep}`))) {
+        throw new Error('GBRAIN_TEST_ITEM9_PROOF_DIR must be outside the repository.');
+      }
+      mkdirSync(proofDir, { recursive: true });
+      const proofPath = join(proofDir, 'add-event-tool-call.json');
+      writeFileSync(proofPath, `${JSON.stringify({ tool: 'add_event', input, response: first, persisted_row: stored }, null, 2)}\n`);
+      console.log(`Item 9 add_event proof: ${proofPath}`);
+    }
+  });
+
+  test('add_event operation refuses a managed brain before inserting a row', async () => {
+    const db = requireEngine();
+    const fixture = await operationFixture(db, 'tool-managed');
+    const input = {
+      slug: fixture.targetSlug,
+      date: '2026-04-15',
+      summary: 'Managed live event',
+      source_page_id: fixture.sourcePageId,
+    };
+    const handler = addEventOperation().handler;
+    if (!handler) throw new Error('add_event operation has no handler');
+    const beforeRows = await rowCount(db, fixture.targetSlug, fixture.targetSourceId);
+    const beforeReceipts = await gateReceiptCount(db, fixture.targetSourceId);
+    await db.executeRaw('UPDATE persistence_brain SET enabled=true WHERE singleton=1');
+    try {
+      const warnings: string[] = [];
+      await expect(handler(operationContext(db, fixture.targetSourceId,
+        [fixture.targetSourceId, fixture.archiveSourceId], warnings), input))
+        .rejects.toMatchObject({ code: 'unavailable' });
+      expect(warnings).toHaveLength(1);
+      expect(await rowCount(db, fixture.targetSlug, fixture.targetSourceId)).toBe(beforeRows);
+      expect(await gateReceiptCount(db, fixture.targetSourceId)).toBe(beforeReceipts);
+    } finally {
+      await db.executeRaw('UPDATE persistence_brain SET enabled=false WHERE singleton=1');
+    }
   });
 });

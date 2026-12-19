@@ -89,6 +89,12 @@ export type AddEventEntryResult = AddEventEntryHold | AddEventEntryWrite;
 
 const managedModeHold = Symbol('add_event_managed_mode_hold');
 
+const liveModeHold: AddEventEntryHold = {
+  code: 'write_tool_not_enabled',
+  field: 'engine',
+  reason: 'Event-entry writes are enabled only on in-memory fixtures and unmanaged local Postgres or on-disk PGLite brains through the live path.',
+};
+
 /** Engine-level transaction, managed-mode guard and attribution seam for add_event. */
 export async function addEventEntry(
   engine: BrainEngine,
@@ -98,7 +104,7 @@ export async function addEventEntry(
   fixtureAllowed: boolean,
 ): Promise<AddEventEntryResult> {
   if (!fixtureAllowed) {
-    return { code: 'write_tool_not_enabled', field: 'engine', reason: 'Event-entry writes are enabled only on in-memory fixtures and on local on-disk PGLite brains through the live path.' };
+    return liveModeHold;
   }
 
   const sourceId = params.source_id ?? 'default';
@@ -118,7 +124,7 @@ export async function addEventEntry(
     });
   } catch (error) {
     if (error === managedModeHold) {
-      return { code: 'write_tool_not_enabled', field: 'engine', reason: 'Event-entry writes are enabled only on in-memory fixtures and on local on-disk PGLite brains through the live path.' };
+      return liveModeHold;
     }
     throw error;
   }

@@ -2034,7 +2034,7 @@ export class PostgresEngine implements BrainEngine {
   }
 
   // Timeline
-  async addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult> { return runAddEventEntry(this, tx => (tx as PostgresEngine).engineSql, params, ctx, false); }
+  async addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult> { return runAddEventEntry(this, tx => (tx as PostgresEngine).engineSql, params, ctx, Boolean(this._savedConfig?.database_url) && ctx.live === true && !ctx.managed); }
   async setStateFactEntry(_params: SetStateFactEntryParams, _ctx: SetStateFactEntryContext): Promise<SetStateFactEntryResult> {
     return { code: 'write_tool_not_enabled', field: 'engine', reason: 'State-fact writes are enabled only on local unmanaged PGLite brains.' };
   }
