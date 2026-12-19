@@ -163,7 +163,6 @@ import * as tagsImpl from './engine-sql/tags.ts';
 import * as linksImpl from './engine-sql/links.ts';
 import * as timelineImpl from './engine-sql/timeline.ts';
 import { addEventEntry as runAddEventEntry } from './timeline-event-entry.ts';
-import { setStateFactEntry as runSetStateFactEntry } from './state-fact-entry.ts';
 import * as sourcesImpl from './engine-sql/sources.ts';
 import * as persistenceStateImpl from './engine-sql/persistence-state.ts';
 import * as transactionSettingsImpl from './engine-sql/transaction-settings.ts';
@@ -2193,7 +2192,7 @@ export class PGLiteEngine implements BrainEngine {
 
   // Timeline
   async addEventEntry(params: AddEventEntryParams, ctx: AddEventEntryContext): Promise<AddEventEntryResult> { return runAddEventEntry(this, tx => (tx as PGLiteEngine).engineSql, params, ctx, !this._savedConfig?.database_path || (ctx.live === true && !ctx.managed)); }
-  async setStateFactEntry(params: SetStateFactEntryParams, ctx: SetStateFactEntryContext): Promise<SetStateFactEntryResult> { return runSetStateFactEntry(this, tx => (tx as PGLiteEngine).engineSql, params, ctx, !this._savedConfig?.database_path || (ctx.live === true && !ctx.managed)); }
+  async setStateFactEntry(params: SetStateFactEntryParams, ctx: SetStateFactEntryContext): Promise<SetStateFactEntryResult> { /* engine-dynamic-import-ok: keep state-write sinks out of bare engine imports */ const { setStateFactEntry } = await import('./state-fact-entry.ts'); return setStateFactEntry(this, tx => (tx as PGLiteEngine).engineSql, params, ctx, !this._savedConfig?.database_path || (ctx.live === true && !ctx.managed)); }
 
   async getTimelinePagePointer(pageId: number, opts?: { sourceIds?: string[] }): Promise<TimelinePagePointer | null> {
     return timelineImpl.getTimelinePagePointer(unscopedExecutor(this.engineSql, 'timeline: unscoped on master (EO4 inventory)'), pageId, opts);
