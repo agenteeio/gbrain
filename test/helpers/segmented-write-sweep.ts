@@ -45,6 +45,8 @@ export type Fixture = {
   localFact: (slug: string) => Promise<number>;
   localTake: (slug: string) => Promise<number>;
   versionId: (slug: string) => Promise<number>;
+  sourcePageId: number;
+  archivePageId: number;
 };
 export interface Case {
   /** Bindings this op runs under; remote ones go through MCP dispatch with remote = true. */
@@ -106,6 +108,8 @@ export const PAGE_OPS: Record<string, Case> = {
     return f.call(who, 'remove_link', { from: slug, to: OTHER, link_type: 'mentions' });
   } },
   add_timeline_entry: { who: REMOTE, run: op('add_timeline_entry', (_f, slug) => ({ slug, date: '2026-01-02', summary: 'Entry ' + randomUUID() })) },
+  add_event: { who: LOCAL, run: op('add_event', (f, slug) => ({ slug, date: '2026-01-02', summary: 'Sweep event ' + randomUUID(), source_page_id: f.archivePageId })) },
+  set_state: { who: LOCAL, run: op('set_state', (f, slug) => ({ slug, fact: 'Sweep state ' + randomUUID(), source_page_id: f.sourcePageId })) },
   revert_version: { who: REMOTE, run: async (f, slug, who) => {
     await f.call('local', 'add_tag', { slug, tag: 'sweep-version-' + who });
     return f.call(who, 'revert_version', { slug, version_id: await f.versionId(slug), expected_revision: await f.revision(slug) });
@@ -192,8 +196,19 @@ export async function openSweepBrain(kind: TestBackend): Promise<SweepBrain> {
   if (kind === 'postgres') ({ engine, close: closeEngine } = await isolatedPersistencePostgres(process.env.DATABASE_URL!));
   else { engine = new PGLiteEngine(); await engine.connect({ engine: 'pglite' } as never); await engine.initSchema(); closeEngine = () => engine.disconnect(); }
   __resetPrivateVisibilityCacheForTests();
-  const provider = () => new GBrainOAuthProvider({ sql: sqlQueryForEngine(engine), transaction: fn => engine.transaction(tx => fn(sqlQueryForEngine(tx))) });
   await engine.executeRaw('INSERT INTO sources (id, name) VALUES ($1, $1) ON CONFLICT (id) DO NOTHING', [SRC]);
+  const archiveSourceId = 'sweep-archive';
+  await engine.executeRaw('INSERT INTO sources (id, name) VALUES ($1, $1) ON CONFLICT (id) DO NOTHING', [archiveSourceId]);
+  await importFromContent(engine, 'archive/sweep-source', '---\ntype: source\ntitle: Sweep source\n---\n\nSynthetic sweep provenance.\n', { sourceId: SRC });
+  await importFromContent(engine, 'archive/external-sweep-source', '---\ntype: source\ntitle: External sweep source\n---\n\nSynthetic external provenance.\n', { sourceId: archiveSourceId });
+  const [localSourcePage] = await engine.executeRaw<{ id: number }>(
+    'SELECT id::int AS id FROM pages WHERE source_id=$1 AND slug=$2', [SRC, 'archive/sweep-source']);
+  const [externalSourcePage] = await engine.executeRaw<{ id: number }>(
+    'SELECT id::int AS id FROM pages WHERE source_id=$1 AND slug=$2', [archiveSourceId, 'archive/external-sweep-source']);
+  if (!localSourcePage || !externalSourcePage) throw new Error('segmented sweep provenance pages were not stored');
+  const sourcePageId = Number(localSourcePage.id);
+  const archivePageId = Number(externalSourcePage.id);
+  const provider = () => new GBrainOAuthProvider({ sql: sqlQueryForEngine(engine), transaction: fn => engine.transaction(tx => fn(sqlQueryForEngine(tx))) });
   for (const id of [OWNER, 'alice-example']) await addMember(engine, id);
   await setOwner(engine, OWNER);
   await linkMember(engine, 'alice-example', 'qm', QM_ALICE);
@@ -213,7 +228,8 @@ export async function openSweepBrain(kind: TestBackend): Promise<SweepBrain> {
     if (who === 'local' && operationsByName[name]?.localOnly) {
       // A local-only op is not on the MCP surface: run its handler as the trusted CLI does.
       const ctx: OperationContext = { engine, config: { engine: engine.kind, embedding_disabled: true } as never, sourceId: SRC, remote: false, dryRun: false,
-        logger: { info() {}, warn() {}, error() {} }, writeWaitMs: WRITE_WAIT_MS };
+        logger: { info() {}, warn() {}, error() {} }, writeWaitMs: WRITE_WAIT_MS,
+        localTimelineProvenanceSourceIds: [SRC, archiveSourceId] };
       try {
         const text = JSON.stringify(await operationsByName[name]!.handler(ctx, { ...params }));
         return { isError: false, text, json: parse(text), dispatched: false };
@@ -232,7 +248,7 @@ export async function openSweepBrain(kind: TestBackend): Promise<SweepBrain> {
   }
   const revision = async (slug: string) => (await engine.executeRaw<{ r: string }>('SELECT knowledge_revision::text AS r FROM pages WHERE source_id = $1 AND slug = $2', [SRC, slug]))[0]!.r;
   return {
-    engine, call, revision,
+    engine, call, revision, sourcePageId, archivePageId,
     localFact: async slug => {
       const out = await call('local', 'remember', { fact: 'Sweep fact ' + randomUUID(), entity: slug, provenance: 'sweep', visibility: 'world' });
       expect({ setup: 'remember', isError: out.isError }).toEqual({ setup: 'remember', isError: false });

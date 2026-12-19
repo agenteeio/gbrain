@@ -22,6 +22,7 @@ op	remove_tag	coordinator	submitPageMutation admits a journaled page mutation.
 op	add_link	coordinator	submitPageMutation admits a journaled page mutation of the from page's links fence; the edge is projected from it.
 op	remove_link	coordinator	submitPageMutation, same boundary as add_link; the apply also deletes the matching database-only edges.
 op	add_timeline_entry	coordinator	submitPageMutation admits a journaled page mutation.
+op	add_event	early_refusal	Refuses on a managed brain before any write; the local live doorway admits only unmanaged brains.
 op	revert_version	coordinator	submitPageMutation admits a journaled page mutation.
 op	edit_page	coordinator	submitPageMutation admits a journaled page mutation; edits apply to the locked snapshot.
 op	append_page	coordinator	submitPageMutation admits a journaled page mutation; the append applies to the locked snapshot.
@@ -84,6 +85,7 @@ op	loops_close	coordinator	open_loops state rows; the commitment fact is retired
 op	loops_mute	no_canonical_write	Loop suppression rows.
 op	memory_conversation_mode	no_canonical_write	Returns the rule for the rest of the calling conversation; stores nothing.
 op	set_memory_writeback	no_canonical_write	memory.agent_writeback config row plus an mcp_request_log audit row; no page content.
+op	set_state	early_refusal	Reads persisted managed mode before inserting the state fact; managed brains return a typed hold.
 op	mute_notice	no_canonical_write	Notice mute list in <GBRAIN_HOME>/notices/muted.json; no brain table or canonical file.
 op	questions_pin	coordinator	pinned_questions side-table rows; the question page publishes through coordinated put_page (trusted local callers only).
 op	questions_refresh	coordinator	Answer and evidence pointers in the pinned_questions side tables; question page sync through coordinated put_page (trusted local callers only).

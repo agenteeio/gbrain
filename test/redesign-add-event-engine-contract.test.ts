@@ -63,11 +63,11 @@ describe('addEventEntry acceptance source contracts', () => {
     expect(wrapperSource).toContain('if (error === managedModeHold)');
   });
 
-  test('acceptance 7: Postgres stays closed and saved PGLite requires the explicit unmanaged live path', () => {
+  test('acceptance 7: Postgres and saved PGLite require the explicit unmanaged live path', () => {
     expect(pgliteSource).toContain('!this._savedConfig?.database_path || (ctx.live === true && !ctx.managed)');
-    expect(postgresSource).toContain('params, ctx, false);');
+    expect(postgresSource).toContain('Boolean(this._savedConfig?.database_url) && ctx.live === true && !ctx.managed');
     expect(wrapperSource.indexOf('if (!fixtureAllowed)')).toBeLessThan(wrapperSource.indexOf('engine.transaction(async tx =>'));
-    expect(wrapperSource).toContain('on local on-disk PGLite brains through the live path');
+    expect(wrapperSource).toContain('unmanaged local Postgres or on-disk PGLite brains through the live path');
     expect(engineSqlSource).toContain('export async function addTimelineEntry(');
   });
 

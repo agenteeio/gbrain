@@ -571,7 +571,7 @@ async function findTimelineWriteGateReceipt(
   return row ? Number(row.id) : null;
 }
 
-/** Shared SQL implementation for the fixture-only add_event engine method. */
+/** Shared SQL implementation for fixture and guarded local live add_event writes. */
 export async function addEventEntrySql(
   exec: SqlExecutor,
   engine: BrainEngine,

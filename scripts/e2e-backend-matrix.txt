@@ -56,6 +56,8 @@ test/e2e/feedback-parity.test.ts
 test/e2e/mentions-parity.test.ts
 test/e2e/persistence-publish-lock-order-postgres.test.ts
 test/e2e/p8-memory-writes-postgres.test.ts
+test/e2e/redesign-add-event-live-postgres.test.ts
+test/e2e/redesign-add-event-operation-postgres.test.ts
 test/e2e/delta-cursor-integrity-postgres.test.ts
 test/e2e/trust-tier-postgres.test.ts
 test/e2e/guest-notes-postgres.test.ts
