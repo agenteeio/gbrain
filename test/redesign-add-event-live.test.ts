@@ -1,6 +1,6 @@
 /** Slice 2a1b: local live add_event paths and their managed-mode guard. */
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -11,8 +11,8 @@ import { operations } from '../src/core/operations.ts';
 import type { WriteAttribution } from '../src/core/persistence/attribution.ts';
 import type { WriteTrust } from '../src/core/trust/tier.ts';
 import { addEventEntry, addEventLive } from '../src/core/timeline-event-entry.ts';
-import { resetPgliteState } from './helpers/reset-pglite.ts';
-import { ensureItem9EmbeddingConfig, item9PostgresUrl } from './helpers/item9-postgres.ts';
+import { withEnv } from './helpers/with-env.ts';
+import { item9PostgresUrl } from './helpers/item9-postgres.ts';
 import { seedPostgresTestBrain } from '../scripts/seed-postgres-test-brain.ts';
 
 const postgresUrl = item9PostgresUrl();
@@ -21,33 +21,75 @@ let engine: BrainEngine | undefined;
 let memoryEngine: PGLiteEngine | undefined;
 let scratch = '';
 let pgSeed: Awaited<ReturnType<typeof seedPostgresTestBrain>> | undefined;
+let postgresE2eHelpers: typeof import('../test/e2e/helpers.ts') | undefined;
+let preservedPostgresState: { config: Record<string, string>; sharedSkillStateFingerprint: string } | undefined;
 
 beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), 'gbrain-add-event-live-'));
   if (postgresUrl) {
-    const { PostgresEngine } = await import('../src/core/postgres-engine.ts');
-    engine = new PostgresEngine();
-    await engine.connect({ database_url: postgresUrl });
+    await withEnv({ DATABASE_URL: postgresUrl }, async () => {
+      postgresE2eHelpers = await import('../test/e2e/helpers.ts');
+    });
   } else {
     engine = new PGLiteEngine();
     await engine.connect({ database_path: join(scratch, 'brain.pglite') });
+    await engine.initSchema();
   }
-  if (postgresUrl) await ensureItem9EmbeddingConfig(engine);
-  await engine.initSchema();
   memoryEngine = new PGLiteEngine();
   await memoryEngine.connect({});
 }, 120_000);
 
 beforeEach(async () => {
   pgSeed = undefined;
-  if (postgresUrl && engine) {
-    await resetPgliteState(engine as PGLiteEngine);
+  if (postgresUrl) {
+    if (!postgresE2eHelpers) throw new Error('Postgres E2E lifecycle helpers did not initialize');
+    if (engine) {
+      const configRows = await engine.executeRaw<{ key: string; value: string }>(
+        "SELECT key, value FROM config WHERE key = ANY($1::text[])",
+        [['version', 'schema_version', 'trust.backfill_completed_at', 'write_gate.scan_baseline']],
+      );
+      const [skillState] = await engine.executeRaw<{ token_secret: string }>(
+        'SELECT token_secret FROM shared_skill_state WHERE singleton = 1',
+      );
+      if (!skillState) throw new Error('shared skill state was not initialized in the Postgres test database');
+      preservedPostgresState = {
+        config: Object.fromEntries(configRows.map(row => [row.key, row.value])),
+        sharedSkillStateFingerprint: createHash('sha256').update(skillState.token_secret).digest('hex'),
+      };
+      await postgresE2eHelpers.teardownDB();
+    }
+    engine = await postgresE2eHelpers.setupLegacyEmbeddingDB();
+    const configKeys = await engine.executeRaw<{ key: string }>(
+      "SELECT key FROM config WHERE key = ANY($1::text[])",
+      [['version', 'schema_version', 'trust.backfill_completed_at', 'write_gate.scan_baseline']],
+    );
+    expect(configKeys.map(row => row.key).sort()).toEqual([
+      'schema_version', 'trust.backfill_completed_at', 'version', 'write_gate.scan_baseline',
+    ]);
+    const configRows = await engine.executeRaw<{ key: string; value: string }>(
+      "SELECT key, value FROM config WHERE key = ANY($1::text[])",
+      [['version', 'schema_version', 'trust.backfill_completed_at', 'write_gate.scan_baseline']],
+    );
+    if (preservedPostgresState) {
+      expect(Object.fromEntries(configRows.map(row => [row.key, row.value]))).toEqual(preservedPostgresState.config);
+    }
+    const [skillState] = await engine.executeRaw<{ token_secret: string }>(
+      'SELECT token_secret FROM shared_skill_state WHERE singleton = 1',
+    );
+    if (!skillState) throw new Error('shared skill state was lost during Postgres test setup');
+    const sharedSkillStateFingerprint = createHash('sha256').update(skillState.token_secret).digest('hex');
+    if (preservedPostgresState) expect(sharedSkillStateFingerprint).toBe(preservedPostgresState.sharedSkillStateFingerprint);
+    preservedPostgresState = { config: Object.fromEntries(configRows.map(row => [row.key, row.value])), sharedSkillStateFingerprint };
     pgSeed = await seedPostgresTestBrain(engine);
   }
 });
 
 afterAll(async () => {
-  try { await Promise.all([memoryEngine?.disconnect(), engine?.disconnect()]); }
+  try {
+    if (postgresE2eHelpers) await postgresE2eHelpers.teardownDB();
+    else await engine?.disconnect();
+    await memoryEngine?.disconnect();
+  }
   finally { if (scratch) rmSync(scratch, { recursive: true, force: true }); }
 });
 

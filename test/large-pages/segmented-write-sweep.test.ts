@@ -27,6 +27,13 @@ const NOT_REACHED: Record<string, string> = {
   promote_guest_note: 'loads only a guest note and the sweep brain has no guest source, so the owner is refused page_not_found and anyone else guest_promotion_owner_only before a page loads; a guest note stored in segments is refused page_body_segmented (promote.ts assertInlineBody)',
 };
 
+/** Backend-specific refusals remain in PAGE_OPS so the segmented/getter checks still exercise them. */
+const NOT_REACHED_BY_BACKEND: Partial<Record<string, Record<string, string>>> = {
+  postgres: {
+    set_state: 'PostgresEngine does not enable set_state writes',
+  },
+};
+
 describe('the sweep classifies every mutating op in the registry', () => {
   test('each mutating op is a page op or names why it loads no page; no stale names, no overlap', () => {
     const mutating = operations.filter(o => o.mutating).map(o => o.name).sort();
@@ -56,6 +63,7 @@ for (const kind of testBackends()) {
 
     test('no op refuses page_body_segmented under any binding, and each op lands for some binding', async () => {
       const outcomes: Outcome[] = [];
+      const notReached = { ...NOT_REACHED, ...NOT_REACHED_BY_BACKEND[kind] };
       for (const [name, c] of Object.entries(PAGE_OPS)) {
         const slug = 'companies/sweep-' + name.replace(/_/g, '-');
         for (const who of c.who) {
@@ -65,11 +73,14 @@ for (const kind of testBackends()) {
       }
       console.log('[sweep below ceiling] refusals ' + JSON.stringify(outcomes.filter(o => o.error).map(o => [o.op, o.who, o.error])));
       expect(outcomes.filter(o => o.getter)).toEqual([]);
-      expect(outcomes.filter(o => o.segmented && !(o.op in NOT_REACHED))).toEqual([]);
+      expect(outcomes.filter(o => o.segmented && !(o.op in notReached))).toEqual([]);
       const landed = new Set(outcomes.filter(o => o.error === null).map(o => o.op));
-      expect(Object.keys(PAGE_OPS).filter(name => !landed.has(name) && !(name in NOT_REACHED))).toEqual([]);
+      expect(Object.keys(PAGE_OPS).filter(name => !landed.has(name) && !(name in notReached))).toEqual([]);
       expect(outcomes.filter(o => o.op === 'revert_version').map(o => [o.error, o.ceiling])).toEqual(PAGE_OPS.revert_version!.who.map(() => ['page_body_segmented', true]));
       expect(outcomes.filter(o => o.segmented && o.dispatched && o.readFix)).toEqual([]);
+      if (kind === 'postgres') {
+        expect(outcomes.filter(o => o.op === 'set_state').map(o => o.error)).toEqual(['unavailable']);
+      }
     }, SWEEP_MS);
   });
 }
